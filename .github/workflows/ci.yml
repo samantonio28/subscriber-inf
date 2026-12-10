@@ -366,10 +366,17 @@ jobs:
       - name: "Генерация allure-отчёта"
         run: |
           mkdir -p allure-results
-          cp -r results/unit-results/allure-results/* allure-results/ 2>/dev/null || true
-          cp -r results/integration-results/allure-results/* allure-results/ 2>/dev/null || true
-          cp -r results/e2e-results/allure-results/* allure-results/ 2>/dev/null || true
-          cp -r results/e2e-bdd-results/allure-results/* allure-results/ 2>/dev/null || true
+          # ВАЖНО: upload-artifact@v4 кладёт содержимое по «общему предку» путей.
+          # Если артефакт состоит из одного каталога allure-results/ (e2e, e2e-bdd),
+          # *.json лежат в КОРНЕ артефакта без префикса; если артефакт разнородный
+          # (unit, integration: xml + allure-results/) — с префиксом allure-results/.
+          # Поэтому копируем оба варианта расположения для каждого артефакта.
+          for d in results/*-results; do
+            cp -r "$d"/allure-results/* allure-results/ 2>/dev/null || true
+            cp "$d"/*.json allure-results/ 2>/dev/null || true
+          done
+          echo "==> allure-results после сборки: $(ls allure-results | wc -l) файлов"
+          ls allure-results | head -5
           # Подкинуть прошлую историю (из ветки gh-pages) в результаты — allure её дополнит.
           mkdir -p allure-results/history
           curl -sfL "https://raw.githubusercontent.com/${{ github.repository }}/gh-pages/history/history.json" -o allure-results/history/history.json || true
