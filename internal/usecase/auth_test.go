@@ -5,6 +5,10 @@ package usecase
 // БД и Redis не нужны — проверяется логика юзкейсов в изоляции.
 // Каждый сабтест создаёт СВОИ моки (newAuthMocks(t) с t сабтеста), чтобы
 // ожидания gomock не перетекали между сабтестами.
+//
+// Политика попыток: 1..4 неверных пароля → 401; с 5-й неудачи — капча (428);
+// 20-й неверный пароль → бан; 3 неверных кода 2FA → бан.
+// Коды 2FA/восстановления/капчи хранятся только как хэши (SHA-256).
 
 import (
 	"context"
@@ -47,7 +51,7 @@ func hashed(secret string) string {
 	return h
 }
 
-// --- HashSecret / CheckSecret -------------------------------------------------
+// --- HashSecret / CheckSecret / HashAuthCode -----------------------------------
 
 func TestHashAndCheckSecret(t *testing.T) {
 	t.Run("bcrypt roundtrip", func(t *testing.T) {
@@ -71,6 +75,23 @@ func TestHashAndCheckSecret(t *testing.T) {
 	t.Run("too short secret rejected", func(t *testing.T) {
 		if _, err := HashSecret("123"); err == nil {
 			t.Error("expected error for short secret")
+		}
+	})
+	t.Run("auth code is stored as sha256 hash", func(t *testing.T) {
+		code := "123456"
+		h := domain.HashAuthCode(code)
+		// Хэш не равен коду: в хранилище открытых кодов быть не должно.
+		if h == code {
+			t.Error("hash must not equal the plain code")
+		}
+		if len(h) != 64 {
+			t.Errorf("expected 64-hex sha256, got %s", h)
+		}
+		if !domain.CheckAuthCode(h, code) {
+			t.Error("check must succeed for the right code")
+		}
+		if domain.CheckAuthCode(h, "000000") {
+			t.Error("check must fail for the wrong code")
 		}
 	})
 }
@@ -160,11 +181,16 @@ func TestRegisterAuthUC(t *testing.T) {
 	})
 }
 
-// --- LoginUC: первый фактор + лимит попыток + блокировка -----------------------
+// --- LoginUC: первый фактор + капча + бан --------------------------------------
 
 func TestLoginUC(t *testing.T) {
 	secret := "s3cure-Pass"
 	user := domain.User{UserID: uuid.New(), Email: "tech.user@example.com", Password: hashed(secret)}
+
+	// expectUnlocked задаёт ожидание проверки бана.
+	expectUnlocked := func(m *authMocks) {
+		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(user.UserID)).Return(false, nil)
+	}
 
 	t.Run("constructor validation", func(t *testing.T) {
 		m := newAuthMocks(t)
@@ -179,16 +205,18 @@ func TestLoginUC(t *testing.T) {
 		}
 	})
 
-	t.Run("successful login sends 2FA code", func(t *testing.T) {
+	t.Run("successful login sends 2FA code (hash stored, letter sent)", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewLoginUC(m.userR, m.cache, m.mail, m.logger)
 		m.userR.EXPECT().GetUserByEmail(m.ctx, user.Email).Return(user, nil)
-		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(user.UserID)).Return(false, nil)
+		expectUnlocked(m)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return("", errors.New("no counter"))
 		m.cache.EXPECT().Delete(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(nil)
 		m.cache.EXPECT().Set(m.ctx, domain.AuthCodeKey(user.UserID), gomock.Any(), domain.AuthCodeTTL).DoAndReturn(
-			func(_ context.Context, _ string, code any, _ time.Duration) error {
-				if len(code.(string)) != domain.AuthCodeDigits {
-					t.Errorf("expected %d-digit code, got %v", domain.AuthCodeDigits, code)
+			func(_ context.Context, _ string, stored any, _ time.Duration) error {
+				// В Redis уходит ТОЛЬКО хэш кода.
+				if stored.(string) == "123456" || len(stored.(string)) != 64 {
+					t.Errorf("expected sha256 hash in redis, got %v", stored)
 				}
 				return nil
 			})
@@ -212,32 +240,98 @@ func TestLoginUC(t *testing.T) {
 		}
 	})
 
-	t.Run("wrong secret counted as failure", func(t *testing.T) {
+	t.Run("first 4 wrong passwords are plain 401 (no captcha)", func(t *testing.T) {
+		m := newAuthMocks(t)
+		uc, _ := NewLoginUC(m.userR, m.cache, m.mail, m.logger)
+		for i := 1; i <= 4; i++ {
+			m.userR.EXPECT().GetUserByEmail(m.ctx, user.Email).Return(user, nil)
+			expectUnlocked(m)
+			// Get(failures) дважды: капча-гейт + registerFailedAttempt.
+			m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(fmt.Sprint(i-1), nil).Times(2)
+			if i < 4 {
+				m.cache.EXPECT().Set(m.ctx, domain.AuthFailuresKey(user.UserID), fmt.Sprint(i), domain.FailuresTTL).Return(nil)
+			} else {
+				m.cache.EXPECT().Set(m.ctx, domain.AuthFailuresKey(user.UserID), "4", domain.FailuresTTL).Return(nil)
+			}
+			if _, err := uc.Login(m.ctx, LoginDTO{Email: user.Email, Secret: "nope-wrong"}); !errors.Is(err, domain.ErrInvalidCredentials) {
+				t.Fatalf("attempt %d: expected ErrInvalidCredentials, got %v", i, err)
+			}
+		}
+	})
+
+	t.Run("from 5th failure captcha is required (428)", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewLoginUC(m.userR, m.cache, m.mail, m.logger)
 		m.userR.EXPECT().GetUserByEmail(m.ctx, user.Email).Return(user, nil)
-		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(user.UserID)).Return(false, nil)
-		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return("0", nil)
-		m.cache.EXPECT().Set(m.ctx, domain.AuthFailuresKey(user.UserID), "1", domain.FailuresTTL).Return(nil)
-		if _, err := uc.Login(m.ctx, LoginDTO{Email: user.Email, Secret: "nope-wrong"}); !errors.Is(err, domain.ErrInvalidCredentials) {
+		expectUnlocked(m)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return("5", nil)
+		// Капча не передана (пустой captcha_id) → ErrCaptchaRequired.
+		m.cache.EXPECT().Exists(m.ctx, domain.AuthCaptchaKey("")).Return(false, nil)
+		if _, err := uc.Login(m.ctx, LoginDTO{Email: user.Email, Secret: secret}); !errors.Is(err, domain.ErrCaptchaRequired) {
+			t.Errorf("expected ErrCaptchaRequired, got %v", err)
+		}
+	})
+
+	t.Run("wrong captcha answer rejected (428)", func(t *testing.T) {
+		m := newAuthMocks(t)
+		uc, _ := NewLoginUC(m.userR, m.cache, m.mail, m.logger)
+		m.userR.EXPECT().GetUserByEmail(m.ctx, user.Email).Return(user, nil)
+		expectUnlocked(m)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return("6", nil)
+		captchaID := "captcha-1"
+		// Ключ капчи: Exists → да, Delete (расход) → ок, Get → хэш другого ответа.
+		m.cache.EXPECT().Exists(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(true, nil)
+		m.cache.EXPECT().Delete(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(domain.HashAuthCode("42"), nil)
+
+		if _, err := uc.Login(m.ctx, LoginDTO{
+			Email: user.Email, Secret: secret, CaptchaID: captchaID, CaptchaAnswer: "41",
+		}); !errors.Is(err, domain.ErrInvalidCaptcha) {
+			t.Errorf("expected ErrInvalidCaptcha, got %v", err)
+		}
+	})
+
+	t.Run("valid captcha + wrong password counts failure, captcha is one-time", func(t *testing.T) {
+		m := newAuthMocks(t)
+		uc, _ := NewLoginUC(m.userR, m.cache, m.mail, m.logger)
+		m.userR.EXPECT().GetUserByEmail(m.ctx, user.Email).Return(user, nil)
+		expectUnlocked(m)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return("6", nil).Times(2)
+		captchaID := "captcha-2"
+		m.cache.EXPECT().Exists(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(true, nil)
+		m.cache.EXPECT().Delete(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(domain.HashAuthCode("42"), nil)
+		m.cache.EXPECT().Set(m.ctx, domain.AuthFailuresKey(user.UserID), "7", domain.FailuresTTL).Return(nil)
+
+		if _, err := uc.Login(m.ctx, LoginDTO{
+			Email: user.Email, Secret: "nope-wrong", CaptchaID: captchaID, CaptchaAnswer: "42",
+		}); !errors.Is(err, domain.ErrInvalidCredentials) {
 			t.Errorf("expected ErrInvalidCredentials, got %v", err)
 		}
 	})
 
-	t.Run("account locked after max attempts", func(t *testing.T) {
+	t.Run("20th wrong password bans account (423)", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewLoginUC(m.userR, m.cache, m.mail, m.logger)
 		m.userR.EXPECT().GetUserByEmail(m.ctx, user.Email).Return(user, nil)
-		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(user.UserID)).Return(false, nil)
-		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(fmt.Sprint(domain.MaxLoginAttempts - 1), nil)
-		m.cache.EXPECT().Set(m.ctx, domain.AuthLockKey(user.UserID), "1", domain.LockDuration).Return(nil)
+		expectUnlocked(m)
+		// Get(failures) вызывается дважды: в капча-гейте и в registerFailedAttempt.
+		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(fmt.Sprint(domain.BanAfterFailures - 1), nil).Times(2)
+		captchaID := "captcha-3"
+		m.cache.EXPECT().Exists(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(true, nil)
+		m.cache.EXPECT().Delete(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthCaptchaKey(captchaID)).Return(domain.HashAuthCode("42"), nil)
+		m.cache.EXPECT().Set(m.ctx, domain.AuthLockKey(user.UserID), "1", domain.BanDuration).Return(nil)
 		m.cache.EXPECT().Delete(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(nil)
-		if _, err := uc.Login(m.ctx, LoginDTO{Email: user.Email, Secret: "nope-wrong"}); !errors.Is(err, domain.ErrAccountLocked) {
+
+		if _, err := uc.Login(m.ctx, LoginDTO{
+			Email: user.Email, Secret: "nope-wrong", CaptchaID: captchaID, CaptchaAnswer: "42",
+		}); !errors.Is(err, domain.ErrAccountLocked) {
 			t.Errorf("expected ErrAccountLocked, got %v", err)
 		}
 	})
 
-	t.Run("locked account rejects even correct secret", func(t *testing.T) {
+	t.Run("banned account rejects even correct password", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewLoginUC(m.userR, m.cache, m.mail, m.logger)
 		m.userR.EXPECT().GetUserByEmail(m.ctx, user.Email).Return(user, nil)
@@ -248,29 +342,88 @@ func TestLoginUC(t *testing.T) {
 	})
 }
 
-// --- VerifyAuthCodeUC: второй фактор -------------------------------------------
+// --- CaptchaUC -----------------------------------------------------------------
+
+func TestCaptchaUC(t *testing.T) {
+	t.Run("issued captcha stores answer hash only", func(t *testing.T) {
+		m := newAuthMocks(t)
+		uc, _ := NewCaptchaUC(m.cache, m.logger)
+		var stored string
+		m.cache.EXPECT().Set(m.ctx, gomock.Any(), gomock.Any(), domain.CaptchaTTL).DoAndReturn(
+			func(_ context.Context, key string, value any, _ time.Duration) error {
+				stored = value.(string)
+				if !strings.HasPrefix(key, "auth:captcha:") {
+					t.Errorf("unexpected captcha key: %s", key)
+				}
+				return nil
+			})
+		captcha, err := uc.Issue(m.ctx)
+		if err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		if captcha.ID == "" || captcha.Question == "" {
+			t.Error("captcha must contain id and question")
+		}
+		if !strings.Contains(captcha.Question, "+") {
+			t.Errorf("expected arithmetic question, got %s", captcha.Question)
+		}
+		// Хэш ответа: 64 hex-символа, не сам ответ.
+		if len(stored) != 64 {
+			t.Errorf("expected sha256 answer hash, got %s", stored)
+		}
+	})
+
+	t.Run("constructor validation", func(t *testing.T) {
+		m := newAuthMocks(t)
+		if _, err := NewCaptchaUC(nil, m.logger); !errors.Is(err, domain.ErrInvalidCache) {
+			t.Errorf("expected ErrInvalidCache, got %v", err)
+		}
+		if _, err := NewCaptchaUC(m.cache, nil); !errors.Is(err, domain.ErrInvalidLogger) {
+			t.Errorf("expected ErrInvalidLogger, got %v", err)
+		}
+	})
+}
+
+// --- VerifyAuthCodeUC: второй фактор, 3 неверных кода → бан ---------------------
 
 func TestVerifyAuthCodeUC(t *testing.T) {
 	userID := uuid.New()
 
-	t.Run("successful verification is one-time", func(t *testing.T) {
+	t.Run("successful verification is one-time and resets counter", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewVerifyAuthCodeUC(m.cache, m.logger)
 		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(userID)).Return(false, nil)
-		m.cache.EXPECT().Get(m.ctx, domain.AuthCodeKey(userID)).Return("123456", nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthCodeKey(userID)).Return(domain.HashAuthCode("123456"), nil)
 		m.cache.EXPECT().Delete(m.ctx, domain.AuthCodeKey(userID)).Return(nil)
+		m.cache.EXPECT().Delete(m.ctx, domain.AuthVerifyFailuresKey(userID)).Return(nil)
 		if err := uc.Verify(m.ctx, VerifyCodeDTO{UserID: userID, Code: "123456"}); err != nil {
 			t.Fatalf("verify: %v", err)
 		}
 	})
 
-	t.Run("wrong code rejected", func(t *testing.T) {
+	t.Run("wrong code counted as failure", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewVerifyAuthCodeUC(m.cache, m.logger)
 		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(userID)).Return(false, nil)
-		m.cache.EXPECT().Get(m.ctx, domain.AuthCodeKey(userID)).Return("123456", nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthCodeKey(userID)).Return(domain.HashAuthCode("123456"), nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthVerifyFailuresKey(userID)).Return("0", nil)
+		m.cache.EXPECT().Set(m.ctx, domain.AuthVerifyFailuresKey(userID), "1", domain.FailuresTTL).Return(nil)
 		if err := uc.Verify(m.ctx, VerifyCodeDTO{UserID: userID, Code: "000000"}); !errors.Is(err, domain.ErrInvalidCode) {
 			t.Errorf("expected ErrInvalidCode, got %v", err)
+		}
+	})
+
+	t.Run("3rd wrong code bans account (423)", func(t *testing.T) {
+		m := newAuthMocks(t)
+		uc, _ := NewVerifyAuthCodeUC(m.cache, m.logger)
+		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(userID)).Return(false, nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthCodeKey(userID)).Return(domain.HashAuthCode("123456"), nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthVerifyFailuresKey(userID)).Return(fmt.Sprint(domain.VerifyBanAfterFailures - 1), nil)
+		m.cache.EXPECT().Set(m.ctx, domain.AuthLockKey(userID), "1", domain.BanDuration).Return(nil)
+		m.cache.EXPECT().Delete(m.ctx, domain.AuthVerifyFailuresKey(userID)).Return(nil)
+		m.cache.EXPECT().Delete(m.ctx, domain.AuthCodeKey(userID)).Return(nil)
+		if err := uc.Verify(m.ctx, VerifyCodeDTO{UserID: userID, Code: "000000"}); !errors.Is(err, domain.ErrAccountLocked) {
+			t.Errorf("expected ErrAccountLocked, got %v", err)
 		}
 	})
 
@@ -284,7 +437,7 @@ func TestVerifyAuthCodeUC(t *testing.T) {
 		}
 	})
 
-	t.Run("locked account cannot verify", func(t *testing.T) {
+	t.Run("banned account cannot verify", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewVerifyAuthCodeUC(m.cache, m.logger)
 		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(userID)).Return(true, nil)
@@ -361,11 +514,17 @@ func TestRecoverAuthUC(t *testing.T) {
 	email := "tech.user@example.com"
 	user := domain.User{UserID: uuid.New(), Email: email, Password: hashed("locked-secret"), Role: domain.RoleUser}
 
-	t.Run("recover sends code to email", func(t *testing.T) {
+	t.Run("recover sends code to email (hash stored)", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewRecoverAuthUC(m.userR, m.cache, m.mail, m.logger)
 		m.userR.EXPECT().GetUserByEmail(m.ctx, email).Return(user, nil)
-		m.cache.EXPECT().Set(m.ctx, domain.AuthRecoveryCodeKey(email), gomock.Any(), domain.AuthCodeTTL).Return(nil)
+		m.cache.EXPECT().Set(m.ctx, domain.AuthRecoveryCodeKey(email), gomock.Any(), domain.AuthCodeTTL).DoAndReturn(
+			func(_ context.Context, _ string, stored any, _ time.Duration) error {
+				if len(stored.(string)) != 64 {
+					t.Errorf("expected sha256 hash of recovery code, got %v", stored)
+				}
+				return nil
+			})
 		m.mail.EXPECT().Send(m.ctx, email, gomock.Any(), gomock.Any()).Return(nil)
 		if err := uc.Recover(m.ctx, email); err != nil {
 			t.Fatalf("recover: %v", err)
@@ -381,15 +540,16 @@ func TestRecoverAuthUC(t *testing.T) {
 		}
 	})
 
-	t.Run("confirm unlocks account and sets new secret", func(t *testing.T) {
+	t.Run("confirm unlocks account, clears ban and counters, sets new secret", func(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewRecoverAuthUC(m.userR, m.cache, m.mail, m.logger)
 		m.userR.EXPECT().GetUserByEmail(m.ctx, email).Return(user, nil)
-		m.cache.EXPECT().Get(m.ctx, domain.AuthRecoveryCodeKey(email)).Return("654321", nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthRecoveryCodeKey(email)).Return(domain.HashAuthCode("654321"), nil)
 		var updated domain.User
 		m.userR.EXPECT().UpdateUser(m.ctx, gomock.Any()).Do(func(_ context.Context, u domain.User) { updated = u }).Return(nil)
 		m.cache.EXPECT().Delete(m.ctx, domain.AuthLockKey(user.UserID)).Return(nil)
 		m.cache.EXPECT().Delete(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(nil)
+		m.cache.EXPECT().Delete(m.ctx, domain.AuthVerifyFailuresKey(user.UserID)).Return(nil)
 		m.cache.EXPECT().Delete(m.ctx, domain.AuthCodeKey(user.UserID)).Return(nil)
 		m.cache.EXPECT().Delete(m.ctx, domain.AuthRecoveryCodeKey(email)).Return(nil)
 
@@ -405,7 +565,7 @@ func TestRecoverAuthUC(t *testing.T) {
 		m := newAuthMocks(t)
 		uc, _ := NewRecoverAuthUC(m.userR, m.cache, m.mail, m.logger)
 		m.userR.EXPECT().GetUserByEmail(m.ctx, email).Return(user, nil)
-		m.cache.EXPECT().Get(m.ctx, domain.AuthRecoveryCodeKey(email)).Return("654321", nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthRecoveryCodeKey(email)).Return(domain.HashAuthCode("654321"), nil)
 		if err := uc.Confirm(m.ctx, email, "000000", "fresh-secret-3"); !errors.Is(err, domain.ErrInvalidCode) {
 			t.Errorf("expected ErrInvalidCode, got %v", err)
 		}

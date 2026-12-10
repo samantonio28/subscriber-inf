@@ -3,6 +3,9 @@ package domain
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -21,18 +24,33 @@ var (
 	ErrInvalidCode        = errors.New("invalid or expired confirmation code")
 	ErrEmailTaken         = errors.New("email already registered")
 	ErrWeakSecret         = errors.New("login secret is too short (minimum 6 characters)")
+	ErrCaptchaRequired    = errors.New("captcha required: too many failed login attempts")
+	ErrInvalidCaptcha     = errors.New("invalid or expired captcha")
 )
 
 // Политика аутентификации (ЛР №5).
+//
+// Эскалация защиты первого фактора: бан аккаунта — крайняя мера.
+//   - 1..4 неверных пароля подряд → обычный 401;
+//   - с 5-го неверного пароля каждая попытка входа требует капчу
+//     (одноразовую: после каждой неверной попытки нужна новая);
+//   - 20-й неверный пароль → бан аккаунта (BanDuration).
+// Второй фактор: 3 неверных кода подтверждения → бан.
 const (
-	// MaxLoginAttempts — сколько раз подряд можно ввести неверный пароль до блокировки.
-	MaxLoginAttempts = 3
-	// LockDuration — на сколько блокируется аккаунт после превышения лимита попыток.
-	LockDuration = 5 * time.Minute
+	// CaptchaAfterFailures — с какого номера неверной попытки входа требуется капча.
+	CaptchaAfterFailures = 5
+	// BanAfterFailures — сколько неверных паролей подряд ведёт к бану аккаунта.
+	BanAfterFailures = 20
+	// VerifyBanAfterFailures — сколько неверных кодов 2FA подряд ведёт к бану.
+	VerifyBanAfterFailures = 3
+	// BanDuration — длительность бана аккаунта (снимается восстановлением доступа).
+	BanDuration = 15 * time.Minute
 	// AuthCodeTTL — срок жизни одноразового кода подтверждения (2FA) и кода восстановления.
 	AuthCodeTTL = 5 * time.Minute
-	// FailuresTTL — срок жизни счётчика неудачных попыток входа.
+	// FailuresTTL — срок жизни счётчиков неудачных попыток (пароль/код).
 	FailuresTTL = 15 * time.Minute
+	// CaptchaTTL — срок жизни капчи (вопрос/ответ).
+	CaptchaTTL = 3 * time.Minute
 	// MailOutboxTTL — срок жизни «письма» в почтовом ящике (Redis outbox).
 	MailOutboxTTL = 10 * time.Minute
 	// AuthCodeDigits — длина одноразового кода.
@@ -88,6 +106,16 @@ func AuthRecoveryCodeKey(email string) string {
 	return authRecoveryPrefix + email
 }
 
+// AuthVerifyFailuresKey — счётчик подряд идущих неверных кодов 2FA.
+func AuthVerifyFailuresKey(userID uuid.UUID) string {
+	return authFailuresPrefix + "verify:" + userID.String()
+}
+
+// AuthCaptchaKey — хэш ответа капчи (одноразовой).
+func AuthCaptchaKey(captchaID string) string {
+	return "auth:captcha:" + captchaID
+}
+
 // MailOutboxKey — «почтовый ящик»: последнее письмо, отправленное на email.
 func MailOutboxKey(email string) string {
 	return mailOutboxPrefix + email
@@ -106,6 +134,20 @@ func GenerateAuthCode() (string, error) {
 	return string(buf), nil
 }
 
+// HashAuthCode — SHA-256 кода (hex). В Redis хранится ТОЛЬКО хэш кода,
+// а не сам код: утёкший дамп Redis не раскрывает действующие коды.
+// Для 6-значного кода с TTL и лимитом попыток SHA-256 достаточен;
+// сравнение — через crypto/subtle (constant-time), без тайминг-атак.
+func HashAuthCode(code string) string {
+	sum := sha256.Sum256([]byte(code))
+	return hex.EncodeToString(sum[:])
+}
+
+// CheckAuthCode — constant-time сравнение хэша введённого кода с сохранённым.
+func CheckAuthCode(storedHash, code string) bool {
+	return subtle.ConstantTimeCompare([]byte(storedHash), []byte(HashAuthCode(code))) == 1
+}
+
 // SendAuthCodeLetter формирует тело письма с одноразовым кодом.
 func SendAuthCodeLetter(code string) string {
 	return fmt.Sprintf("Ваш код подтверждения: %s. Код действует %d минут.", code, int(AuthCodeTTL.Minutes()))
@@ -119,4 +161,28 @@ func SendRecoveryCodeLetter(code string) string {
 func fillRandom(buf []byte) error {
 	_, err := rand.Read(buf)
 	return err
+}
+
+// Captcha — математическая капча: вопрос показываете пользователю,
+// ответ хранится в Redis только в виде хэша.
+type Captcha struct {
+	ID       string `json:"captcha_id"`
+	Question string `json:"question"`
+}
+
+// GenerateCaptcha создаёт одноразовую капчу: простой арифметический вопрос.
+// Возвращает капчу (id + вопрос) и хэш правильного ответа для хранения в Redis.
+func GenerateCaptcha() (Captcha, string, error) {
+	// id — из crypto/rand, вопрос — два числа из диапазона 10..99.
+	idBytes := make([]byte, 8)
+	if _, err := rand.Read(idBytes); err != nil {
+		return Captcha{}, "", err
+	}
+	id := hex.EncodeToString(idBytes)
+
+	n1 := 10 + int(idBytes[0])%90
+	n2 := 10 + int(idBytes[1])%90
+	question := fmt.Sprintf("Сколько будет %d + %d?", n1, n2)
+	answer := fmt.Sprint(n1 + n2)
+	return Captcha{ID: id, Question: question}, HashAuthCode(answer), nil
 }

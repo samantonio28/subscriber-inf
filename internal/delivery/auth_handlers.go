@@ -23,6 +23,9 @@ func authErrorResponse(w http.ResponseWriter, err error) {
 		utils.MakeResponse(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
 	case errors.Is(err, domain.ErrInvalidCredentials):
 		utils.MakeResponse(w, http.StatusUnauthorized, map[string]string{"message": "invalid email or login secret"})
+	case errors.Is(err, domain.ErrCaptchaRequired), errors.Is(err, domain.ErrInvalidCaptcha):
+		// 428 Precondition Required: с 5-й неверной попытки входа нужна капча.
+		utils.MakeResponse(w, http.StatusPreconditionRequired, map[string]string{"message": err.Error()})
 	case errors.Is(err, domain.ErrAccountLocked):
 		utils.MakeResponse(w, http.StatusLocked, map[string]string{
 			"message": "account locked: too many failed login attempts; use /auth/recover to restore access",
@@ -74,6 +77,17 @@ func (s *SubsServer) PostAuthRegister(w http.ResponseWriter, r *http.Request) {
 	utils.MakeResponse(w, http.StatusCreated, api.RegisterResponse{UserId: &userID})
 }
 
+// GetAuthCaptcha — GET /auth/captcha: выдаёт одноразовую капчу
+// (математический вопрос; ответ хранится в Redis только как хэш).
+func (s *SubsServer) GetAuthCaptcha(w http.ResponseWriter, r *http.Request) {
+	captcha, err := s.CaptchaUC.Issue(r.Context())
+	if err != nil {
+		utils.MakeResponse(w, http.StatusInternalServerError, map[string]string{"message": "failed to issue captcha"})
+		return
+	}
+	utils.MakeResponse(w, http.StatusOK, api.CaptchaResponse{CaptchaId: captcha.ID, Question: captcha.Question})
+}
+
 // PostAuthLogin — POST /auth/login: первый фактор (email + пароль).
 // При успехе одноразовый код уходит на email (второй фактор).
 func (s *SubsServer) PostAuthLogin(w http.ResponseWriter, r *http.Request) {
@@ -81,9 +95,19 @@ func (s *SubsServer) PostAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeAuthBody(w, r, &req) {
 		return
 	}
+	// Капча (captcha_id/captcha_answer) требуется с 5-й неверной попытки входа.
+	var captchaID, captchaAnswer string
+	if req.CaptchaId != nil {
+		captchaID = *req.CaptchaId
+	}
+	if req.CaptchaAnswer != nil {
+		captchaAnswer = *req.CaptchaAnswer
+	}
 	userID, err := s.LoginUC.Login(r.Context(), usecase.LoginDTO{
-		Email:  string(req.Email),
-		Secret: req.LoginSecret,
+		Email:         string(req.Email),
+		Secret:        req.LoginSecret,
+		CaptchaID:     captchaID,
+		CaptchaAnswer: captchaAnswer,
 	})
 	if err != nil {
 		authErrorResponse(w, err)

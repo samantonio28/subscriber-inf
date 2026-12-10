@@ -278,14 +278,24 @@ jobs:
         image: redis:7-alpine
         ports:
           - 6379:6379
+      # ЛР5: SMTP-сервер (Mailpit) — сервис отправляет письма с кодами по SMTP,
+      # BDD-тесты забирают код через HTTP API Mailpit.
+      mailpit:
+        image: axllent/mailpit:latest
+        ports:
+          - 8025:8025
+          - 1025:1025
       app:
         image: ghcr.io/${{ github.repository }}/service:latest
         env:
           CONFIG_PATH: configs/postgres_ci.yaml
           REDIS_URL: redis:6379
+          SMTP_HOST: mailpit:1025
     env:
       # BDD-тесты бьют по развёрнутому сервису.
       BASE_URL: http://app:8080
+      # ЛР5: API Mailpit для чтения писем (получение одноразового кода 2FA).
+      MAILPIT_API_URL: http://mailpit:8025
       # Требование ЛР №5 (п.5a): пароль технического пользователя НЕ хранится
       # в репозитории — приходит из GitHub Actions secret.
       E2E_TECH_USER_PASSWORD: ${{ secrets.E2E_TECH_USER_PASSWORD }}

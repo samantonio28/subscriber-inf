@@ -3,12 +3,14 @@
 // Package bdd содержит BDD (Gherkin/godog) E2E-тесты аутентификации ЛР №5.
 //
 // Сценарии (*.feature) гоняются против РЕАЛЬНО развёрнутого сервиса + PostgreSQL
-// + Redis через HTTP — как это делал бы фронтенд. BDD-методология: сначала
-// фичи, затем шаги.
+// + Redis + SMTP (Mailpit) через HTTP — как это делал бы фронтенд.
+// BDD-методология: сначала фичи, затем шаги.
 //
 // Требования ЛР №5, покрываемые сценариями:
-//   - двухфакторная аутентификация (второй фактор — email-код);
-//   - ограниченное количество попыток ввода (3 неверных пароля → блокировка 423);
+//   - двухфакторная аутентификация (второй фактор — email-код, отправка по SMTP);
+//   - эскалация при неверных попытках: 5 неудач → капча (428), 20 → бан (423);
+//   - 3 неверных кода 2FA → бан;
+//   - коды 2FA/восстановления/капчи хранятся в Redis только как хэши;
 //   - восстановление при блокировке (код восстановления → разблокировка + новый пароль);
 //   - плановая смена пароля;
 //   - технический пользователь: создаётся регистрацией перед сценарием
@@ -29,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -36,7 +39,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/samantonio28/subscriber-inf/internal/redis"
-	"github.com/samantonio28/subscriber-inf/internal/service"
 	"github.com/samantonio28/subscriber-inf/internal/testutil/testdb"
 )
 
@@ -59,12 +61,21 @@ func techPassword() (string, error) {
 		"локально — скопируйте .env.e2e.example в .env.e2e, в CI — GitHub secret")
 }
 
-// redisAddr — адрес Redis тестового стенда (для чтения «почтового ящика»).
+// redisAddr — адрес Redis тестового стенда (проверка хэширования кодов).
 func redisAddr() string {
 	if v := os.Getenv("TEST_REDIS_ADDR"); v != "" {
 		return v
 	}
 	return "localhost:6380"
+}
+
+// mailpitAPI — HTTP API Mailpit (SMTP-сервер тестового стенда). Тест исполняет
+// роль получателя письма: забирает одноразовый код из реального SMTP-ящика.
+func mailpitAPI() string {
+	if v := os.Getenv("MAILPIT_API_URL"); v != "" {
+		return v
+	}
+	return "http://localhost:8025"
 }
 
 // bddState — состояние текущего сценария.
@@ -75,6 +86,8 @@ type bddState struct {
 	userID          string
 	authCode        string // последний код 2FA из письма
 	recoveryCode    string // последний код восстановления из письма
+	captchaID       string // текущая капча
+	captchaAnswer   string // вычисленный ответ на капчу
 	lastStatus      int
 	lastBody        string
 	statuses        []int // статусы серии запросов (лимит попыток)
@@ -87,7 +100,7 @@ var s = &bddState{}
 
 // --- HTTP helpers --------------------------------------------------------------
 
-// doAuthJSON выполняет HTTP-запрос с JSON-телом и опциональным X-User-ID,
+// do выполняет HTTP-запрос с JSON-телом и опциональным X-User-ID,
 // сохраняет статус и тело в состояние сценария.
 func (st *bddState) do(method, path, userHeader string, body map[string]any) {
 	var rdr io.Reader
@@ -121,25 +134,93 @@ func (st *bddState) do(method, path, userHeader string, body map[string]any) {
 }
 
 func (st *bddState) login(email, secret string) {
-	st.do(http.MethodPost, "/auth/login", "", map[string]any{
-		"email":        email,
-		"login_secret": secret,
-	})
+	st.loginFull(email, secret, "", "")
 }
 
-// outboxLetter читает «почтовый ящик» пользователя (Redis outbox) —
-// роль получателя письма в сценарии.
-func (st *bddState) outboxLetter() (string, error) {
-	env, err := service.ReadOutbox(st.ctx, st.rdb, st.email)
-	if err != nil {
-		return "", err
+// loginFull — вход с опциональной капчей (captcha_id/captcha_answer).
+func (st *bddState) loginFull(email, secret, captchaID, captchaAnswer string) {
+	body := map[string]any{
+		"email":        email,
+		"login_secret": secret,
 	}
-	return env.Body, nil
+	if captchaID != "" {
+		body["captcha_id"] = captchaID
+		body["captcha_answer"] = captchaAnswer
+	}
+	st.do(http.MethodPost, "/auth/login", "", body)
+}
+
+// getCaptcha запрашивает капчу и вычисляет ответ на арифметический вопрос.
+func (st *bddState) getCaptcha() error {
+	st.do(http.MethodGet, "/auth/captcha", "", nil)
+	if st.lastStatus != http.StatusOK {
+		return fmt.Errorf("запрос капчи: ожидается 200, получено %d", st.lastStatus)
+	}
+	var captcha struct {
+		CaptchaID string `json:"captcha_id"`
+		Question  string `json:"question"`
+	}
+	if err := json.Unmarshal([]byte(st.lastBody), &captcha); err != nil || captcha.CaptchaID == "" {
+		return fmt.Errorf("нет captcha_id в ответе: %s", st.lastBody)
+	}
+	re := regexp.MustCompile(`(\d+)\s*\+\s*(\d+)`)
+	m := re.FindStringSubmatch(captcha.Question)
+	if m == nil {
+		return fmt.Errorf("не удалось разобрать вопрос капчи: %s", captcha.Question)
+	}
+	a, _ := strconv.Atoi(m[1])
+	b, _ := strconv.Atoi(m[2])
+	st.captchaID = captcha.CaptchaID
+	st.captchaAnswer = strconv.Itoa(a + b)
+	fmt.Printf("   капча %q → ответ %s\n", captcha.Question, st.captchaAnswer)
+	return nil
+}
+
+// fetchLetter читает последнее письмо для email из Mailpit (HTTP API
+// SMTP-сервера) и возвращает текст письма.
+func (st *bddState) fetchLetter() (string, error) {
+	resp, err := http.Get(mailpitAPI() + "/api/v1/messages?limit=50")
+	if err != nil {
+		return "", fmt.Errorf("mailpit api: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var list struct {
+		Messages []struct {
+			ID string `json:"ID"`
+			To []struct {
+				Address string `json:"Address"`
+			} `json:"To"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return "", fmt.Errorf("mailpit parse list: %w", err)
+	}
+	for _, msg := range list.Messages { // список newest-first
+		for _, to := range msg.To {
+			if strings.EqualFold(to.Address, st.email) {
+				full, err := http.Get(mailpitAPI() + "/api/v1/message/" + msg.ID)
+				if err != nil {
+					return "", fmt.Errorf("mailpit message: %w", err)
+				}
+				defer full.Body.Close()
+				fraw, _ := io.ReadAll(full.Body)
+				var m struct {
+					Text string `json:"Text"`
+				}
+				if err := json.Unmarshal(fraw, &m); err != nil {
+					return "", fmt.Errorf("mailpit parse message: %w", err)
+				}
+				return m.Text, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("писем для %s в SMTP-ящике нет", st.email)
 }
 
 // latestCode извлекает 6-значный код из последнего письма.
 func (st *bddState) latestCode() (string, error) {
-	body, err := st.outboxLetter()
+	body, err := st.fetchLetter()
 	if err != nil {
 		return "", err
 	}
@@ -149,12 +230,6 @@ func (st *bddState) latestCode() (string, error) {
 		return "", fmt.Errorf("в письме нет 6-значного кода: %s", body)
 	}
 	return code, nil
-}
-
-// outboxEmpty проверяет, что письма ещё не было.
-func (st *bddState) outboxEmpty() bool {
-	_, err := st.outboxLetter()
-	return err != nil
 }
 
 // registerTechUser регистрирует технического пользователя с уникальным email.
@@ -185,26 +260,43 @@ func (st *bddState) registerTechUser() error {
 	st.newPassword = ""
 	st.authCode = ""
 	st.recoveryCode = ""
+	st.captchaID = ""
 	st.statuses = nil
 	return nil
 }
 
 // utilizeTechUser утилизирует техпользователя: удаляет его из БД
-// и очищает почтовый ящик / состояние аутентификации в Redis.
+// и очищает состояние аутентификации в Redis.
 func (st *bddState) utilizeTechUser() {
 	if st.pool != nil && st.email != "" {
 		_, _ = st.pool.Exec(st.ctx, "DELETE FROM users WHERE email = $1", st.email)
 	}
-	if st.rdb != nil {
-		if userID := st.userID; userID != "" {
-			_ = st.rdb.Delete(st.ctx, "auth:failures:"+userID)
-			_ = st.rdb.Delete(st.ctx, "auth:lock:"+userID)
-			_ = st.rdb.Delete(st.ctx, "auth:code:"+userID)
-		}
+	if st.rdb != nil && st.userID != "" {
+		_ = st.rdb.Delete(st.ctx, "auth:failures:"+st.userID)
+		_ = st.rdb.Delete(st.ctx, "auth:failures:verify:"+st.userID)
+		_ = st.rdb.Delete(st.ctx, "auth:lock:"+st.userID)
+		_ = st.rdb.Delete(st.ctx, "auth:code:"+st.userID)
 		_ = st.rdb.Delete(st.ctx, "auth:recovery:"+st.email)
-		_ = st.rdb.Delete(st.ctx, "mail:outbox:"+st.email)
 	}
 	fmt.Printf("🧹 техпользователь %s утилизирован (удалён из БД и Redis)\n", st.email)
+}
+
+// makeFailures доводит счётчик неверных попыток входа до N: с 5-й попытки
+// каждая требует свежую капчу (по настоящей политике сервера).
+func (st *bddState) makeFailures(n int) error {
+	st.statuses = nil
+	for i := 1; i <= n; i++ {
+		if i >= 5 {
+			if err := st.getCaptcha(); err != nil {
+				return err
+			}
+			st.loginFull(st.email, st.password+"-WRONG", st.captchaID, st.captchaAnswer)
+		} else {
+			st.login(st.email, st.password+"-WRONG")
+		}
+		st.statuses = append(st.statuses, st.lastStatus)
+	}
+	return nil
 }
 
 // fullLogin выполняет полный вход: пароль → код из письма → подтверждение.
@@ -245,11 +337,35 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 		return s.registerTechUser()
 	})
 
-	ctx.Given(`^аккаунт заблокирован после 3 неверных попыток входа$`, func() error {
+	ctx.Given(`^аккаунт забанен после 3 неверных кодов подтверждения$`, func() error {
+		// Первый фактор пройден, код 2FA отправлен (но НЕ подтверждён):
+		// 3 неверных кода подряд → бан. Счётчик растёт только при активном коде.
+		s.login(s.email, s.password)
+		if s.lastStatus != http.StatusOK {
+			return fmt.Errorf("подготовка: первый фактор не пройден: %d", s.lastStatus)
+		}
+		code, err := s.latestCode()
+		if err != nil {
+			return err
+		}
+		wrong := "000000"
+		if code == wrong {
+			wrong = "111111"
+		}
 		for i := 0; i < 3; i++ {
-			s.login(s.email, s.password+"-WRONG")
+			s.do(http.MethodPost, "/auth/verify", "", map[string]any{
+				"user_id": s.userID,
+				"code":    wrong,
+			})
+		}
+		if s.lastStatus != http.StatusLocked {
+			return fmt.Errorf("после 3 неверных кодов ожидается бан 423, получено %d", s.lastStatus)
 		}
 		return nil
+	})
+
+	ctx.Given(`^счетчик неверных попыток входа равен (\d+)$`, func(n int) error {
+		return s.makeFailures(n)
 	})
 
 	ctx.Given(`^пользователь полностью прошёл аутентификацию с двумя факторами$`, func() error {
@@ -268,27 +384,109 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.When(`^пользователь (\d+) раза? подряд входит с неверным паролем$`, func(n int) error {
-		s.statuses = nil
-		for i := 0; i < n; i++ {
-			s.login(s.email, s.password+"-WRONG")
-			s.statuses = append(s.statuses, s.lastStatus)
+		return s.makeFailures(n)
+	})
+
+	// --- Капча ---------------------------------------------------------------
+	ctx.When(`^пользователь запрашивает капчу$`, func() error {
+		return s.getCaptcha()
+	})
+
+	ctx.When(`^пользователь входит с (верным|неверным) паролем и верной капчей$`, func(kind string) error {
+		secret := s.password
+		if kind == "неверным" {
+			secret = s.password + "-WRONG"
+		}
+		s.loginFull(s.email, secret, s.captchaID, s.captchaAnswer)
+		return nil
+	})
+
+	ctx.When(`^пользователь входит с верным паролем и неверной капчей$`, func() error {
+		// Ответ капчи заведомо неправильный (вопрос арифметический: ответ = сумма+1).
+		wrong, _ := strconv.Atoi(s.captchaAnswer)
+		s.loginFull(s.email, s.password, s.captchaID, strconv.Itoa(wrong+1))
+		return nil
+	})
+
+	ctx.When(`^повторная попытка с той же капчей$`, func() error {
+		// Капча одноразовая: та же пара id/answer уже потрачена предыдущей попыткой.
+		s.loginFull(s.email, s.password+"-WRONG", s.captchaID, s.captchaAnswer)
+		return nil
+	})
+
+	ctx.Then(`^повторная попытка с той же капчей отвечает (\d+) captcha required$`, func(status int) error {
+		s.loginFull(s.email, s.password+"-WRONG", s.captchaID, s.captchaAnswer)
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
 		}
 		return nil
 	})
 
-	ctx.When(`^пользователь входит с паролем (\S+)$`, func(kind string) error {
-		switch kind {
-		case "старым":
-			s.login(s.email, s.password)
-		case "новым":
-			s.login(s.email, s.newPassword)
-		default:
-			return fmt.Errorf("неизвестный вид пароля: %s", kind)
+	// --- Проверки статуса ------------------------------------------------------
+	// ctx.Step: шаги используются и после Then, и после When/And — godog
+	// резолвит And по предыдущему ключевому слову.
+	ctx.Step(`^сервер отвечает (\d+) invalid credentials$`, func(status int) error {
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
 		}
 		return nil
 	})
 
-	// --- 2FA ---------------------------------------------------------------
+	ctx.Step(`^сервер отвечает (\d+) invalid code$`, func(status int) error {
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
+		}
+		return nil
+	})
+
+	ctx.Step(`^сервер отвечает (\d+) captcha required$`, func(status int) error {
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
+		}
+		if !strings.Contains(s.lastBody, "captcha") {
+			return fmt.Errorf("в ответе нет упоминания капчи: %s", s.lastBody)
+		}
+		return nil
+	})
+
+	ctx.Step(`^сервер отвечает (\d+) banned$`, func(status int) error {
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
+		}
+		return nil
+	})
+
+	ctx.Step(`^сервер отвечает (\d+) authentication required$`, func(status int) error {
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
+		}
+		return nil
+	})
+
+	ctx.Step(`^каждый ответ сервера — (\d+) invalid credentials$`, func(status int) error {
+		for i, st := range s.statuses {
+			if st != status {
+				return fmt.Errorf("попытка %d: ожидается %d, получено %d", i+1, status, st)
+			}
+		}
+		return nil
+	})
+
+	ctx.Step(`^каждый из первых 4 ответов — 401, а 5-й — (\d+) captcha required$`, func(status int) error {
+		if len(s.statuses) < 5 {
+			return fmt.Errorf("ожидалось 5 попыток, зафиксировано %d", len(s.statuses))
+		}
+		for i := 0; i < 4; i++ {
+			if s.statuses[i] != http.StatusUnauthorized {
+				return fmt.Errorf("попытка %d: ожидается 401, получено %d", i+1, s.statuses[i])
+			}
+		}
+		if s.statuses[4] != status {
+			return fmt.Errorf("попытка 5: ожидается %d, получено %d", status, s.statuses[4])
+		}
+		return nil
+	})
+
 	ctx.Then(`^сервер отвечает (\d+) и сообщает, что код отправлен$`, func(status int) error {
 		if s.lastStatus != status {
 			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
@@ -299,9 +497,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	// ctx.Step: шаг используется и после Then, и после When — godog резолвит
-	// And по предыдущему ключевому слову.
-	ctx.Step(`^пользователю на email отправлен одноразовый код подтверждения$`, func() error {
+	ctx.Step(`^пользователю на email по SMTP отправлен одноразовый код подтверждения$`, func() error {
 		code, err := s.latestCode()
 		if err != nil {
 			return err
@@ -310,13 +506,32 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Then(`^код подтверждения на email не отправлялся$`, func() error {
-		if !s.outboxEmpty() {
-			return fmt.Errorf("в почтовом ящике %s есть письмо, а его быть не должно", s.email)
+	ctx.Step(`^письмо с кодом на email не отправлялось$`, func() error {
+		if _, err := s.fetchLetter(); err == nil {
+			return fmt.Errorf("в SMTP-ящике %s есть письмо, а его быть не должно", s.email)
 		}
 		return nil
 	})
 
+	ctx.Step(`^в Redis хранится только хэш кода, а не сам код$`, func() error {
+		raw, err := s.rdb.Get(s.ctx, "auth:code:"+s.userID)
+		if err != nil {
+			return fmt.Errorf("ключ auth:code:%s отсутствует: %v", s.userID, err)
+		}
+		// Хэш SHA-256 — 64 hex-символа; открытый код (6 цифр) храниться не должен.
+		if raw == s.authCode {
+			return fmt.Errorf("в Redis лежит ОТКРЫТЫЙ код %s — хэширование не работает", s.authCode)
+		}
+		if len(raw) != 64 {
+			return fmt.Errorf("ожидается SHA-256 (64 hex-символа), получено: %s", raw)
+		}
+		if matched, _ := regexp.MatchString("^[0-9a-f]{64}$", raw); !matched {
+			return fmt.Errorf("значение не похоже на SHA-256 hex: %s", raw)
+		}
+		return nil
+	})
+
+	// --- 2FA ---------------------------------------------------------------
 	ctx.When(`^пользователь подтверждает вход этим кодом$`, func() error {
 		s.do(http.MethodPost, "/auth/verify", "", map[string]any{
 			"user_id": s.userID,
@@ -352,54 +567,8 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	// --- Общие проверки статуса ----------------------------------------------
-	ctx.Then(`^сервер отвечает (\d+) invalid credentials$`, func(status int) error {
-		if s.lastStatus != status {
-			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
-		}
-		return nil
-	})
-
-	ctx.Then(`^сервер отвечает (\d+) invalid code$`, func(status int) error {
-		if s.lastStatus != status {
-			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
-		}
-		return nil
-	})
-
-	ctx.Then(`^сервер отвечает (\d+) locked$`, func(status int) error {
-		if s.lastStatus != status {
-			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
-		}
-		return nil
-	})
-
-	ctx.Then(`^сервер отвечает (\d+) authentication required$`, func(status int) error {
-		if s.lastStatus != status {
-			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
-		}
-		return nil
-	})
-
-	ctx.Then(`^каждый ответ сервера — (\d+) invalid credentials$`, func(status int) error {
-		for i, st := range s.statuses {
-			if st != status {
-				return fmt.Errorf("попытка %d: ожидается %d, получено %d", i+1, status, st)
-			}
-		}
-		return nil
-	})
-
-	// --- Ограничение попыток / блокировка ------------------------------------
-	ctx.Then(`^третья неверная попытка отвечает (\d+) locked$`, func(status int) error {
-		s.login(s.email, s.password+"-WRONG")
-		if s.lastStatus != status {
-			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
-		}
-		return nil
-	})
-
-	ctx.Then(`^попытка входа с верным паролем отвечает (\d+) locked$`, func(status int) error {
+	// --- Ограничение попыток / бан -------------------------------------------
+	ctx.Step(`^попытка входа с верным паролем без капчи отвечает (\d+) captcha required$`, func(status int) error {
 		s.login(s.email, s.password)
 		if s.lastStatus != status {
 			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
@@ -407,10 +576,37 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Then(`^аккаунт по-прежнему заблокирован$`, func() error {
+	ctx.Step(`^попытка входа с верным паролем отвечает (\d+)$`, func(status int) error {
+		s.login(s.email, s.password)
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
+		}
+		return nil
+	})
+
+	ctx.Step(`^попытка входа с верным паролем отвечает (\d+) banned$`, func(status int) error {
+		s.login(s.email, s.password)
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
+		}
+		return nil
+	})
+
+	ctx.Step(`^попытка входа с верным паролем и верной капчей отвечает (\d+) banned$`, func(status int) error {
+		if err := s.getCaptcha(); err != nil {
+			return err
+		}
+		s.loginFull(s.email, s.password, s.captchaID, s.captchaAnswer)
+		if s.lastStatus != status {
+			return fmt.Errorf("ожидается %d, получено %d", status, s.lastStatus)
+		}
+		return nil
+	})
+
+	ctx.Step(`^аккаунт по-прежнему забанен$`, func() error {
 		s.login(s.email, s.password)
 		if s.lastStatus != http.StatusLocked {
-			return fmt.Errorf("ожидается 423 locked, получено %d", s.lastStatus)
+			return fmt.Errorf("ожидается 423 banned, получено %d", s.lastStatus)
 		}
 		return nil
 	})
@@ -442,9 +638,9 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 			wrong = "111111"
 		}
 		s.do(http.MethodPost, "/auth/recover/confirm", "", map[string]any{
-			"email":           s.email,
-			"code":            wrong,
-			"new_login_secret": s.password + "-NEW",
+			"email":            s.email,
+			"code":             wrong,
+			"new_login_secret": s.password + "-RECOVERED",
 		})
 		return nil
 	})
@@ -485,18 +681,18 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.When(`^пользователь меняет пароль с текущим на новый$`, func() error {
 		s.newPassword = s.password + "-CHANGED"
 		s.do(http.MethodPut, "/auth/password", s.userID, map[string]any{
-			"user_id":             s.userID,
+			"user_id":              s.userID,
 			"current_login_secret": s.password,
-			"new_login_secret":    s.newPassword,
+			"new_login_secret":     s.newPassword,
 		})
 		return nil
 	})
 
 	ctx.When(`^пользователь меняет пароль, указав неверный текущий$`, func() error {
 		s.do(http.MethodPut, "/auth/password", s.userID, map[string]any{
-			"user_id":             s.userID,
+			"user_id":              s.userID,
 			"current_login_secret": s.password + "-WRONG",
-			"new_login_secret":    s.password + "-CHANGED",
+			"new_login_secret":     s.password + "-CHANGED",
 		})
 		return nil
 	})
@@ -504,9 +700,9 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.When(`^неаутентифицированный пользователь меняет пароль$`, func() error {
 		// Нет заголовка X-User-ID — аутентификация не пройдена.
 		s.do(http.MethodPut, "/auth/password", "", map[string]any{
-			"user_id":             s.userID,
+			"user_id":              s.userID,
 			"current_login_secret": s.password,
-			"new_login_secret":    s.password + "-CHANGED",
+			"new_login_secret":     s.password + "-CHANGED",
 		})
 		return nil
 	})
@@ -540,10 +736,10 @@ func TestMain(m *testing.M) {
 	defer f.Close()
 
 	opts := godog.Options{
-		Paths:     []string{"features"},
-		Format:    "cucumber",
-		Output:    f,
-		Strict:    true,
+		Paths:   []string{"features"},
+		Format:  "cucumber",
+		Output:  f,
+		Strict:  true,
 	}
 
 	connectStands()
@@ -569,7 +765,7 @@ func TestMain(m *testing.M) {
 }
 
 // connectStands открывает соединения к тестовому стенду: БД (утилизация
-// техпользователя) и Redis (чтение «почтового ящика»).
+// техпользователя) и Redis (проверка хэширования кодов).
 func connectStands() {
 	var err error
 	s.pool, err = pgxpool.New(context.Background(), testdb.DSN())
@@ -578,6 +774,6 @@ func connectStands() {
 	}
 	s.rdb, err = redis.NewRedisClient(redisAddr())
 	if err != nil {
-		fmt.Printf("⚠ не удалось подключиться к Redis (%v): чтение почтового ящика не сработает\n", err)
+		fmt.Printf("⚠ не удалось подключиться к Redis (%v): проверка хэширования не сработает\n", err)
 	}
 }

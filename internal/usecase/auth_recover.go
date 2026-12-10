@@ -52,7 +52,8 @@ func (u *RecoverAuthUC) Recover(ctx context.Context, email string) error {
 		u.logger.Error("failed to generate recovery code", "error", err)
 		return fmt.Errorf("generate recovery code: %w", err)
 	}
-	if err := u.cache.Set(ctx, domain.AuthRecoveryCodeKey(email), code, domain.AuthCodeTTL); err != nil {
+	// Код восстановления тоже хранится только как хэш.
+	if err := u.cache.Set(ctx, domain.AuthRecoveryCodeKey(email), domain.HashAuthCode(code), domain.AuthCodeTTL); err != nil {
 		u.logger.Error("failed to store recovery code", "error", err, "email", email)
 		return fmt.Errorf("store recovery code: %w", err)
 	}
@@ -80,8 +81,8 @@ func (u *RecoverAuthUC) Confirm(ctx context.Context, email, code, newSecret stri
 		return domain.ErrUserNotFound
 	}
 
-	stored, err := u.cache.Get(ctx, domain.AuthRecoveryCodeKey(email))
-	if err != nil || stored != code {
+	storedHash, err := u.cache.Get(ctx, domain.AuthRecoveryCodeKey(email))
+	if err != nil || !domain.CheckAuthCode(storedHash, code) {
 		u.logger.Info("recover confirm: wrong recovery code", "email", email)
 		return domain.ErrInvalidCode
 	}
@@ -100,6 +101,7 @@ func (u *RecoverAuthUC) Confirm(ctx context.Context, email, code, newSecret stri
 	// Снятие блокировки: удаляем флаг блокировки, счётчик неудач и коды.
 	_ = u.cache.Delete(ctx, domain.AuthLockKey(user.UserID))
 	_ = u.cache.Delete(ctx, domain.AuthFailuresKey(user.UserID))
+	_ = u.cache.Delete(ctx, domain.AuthVerifyFailuresKey(user.UserID))
 	_ = u.cache.Delete(ctx, domain.AuthCodeKey(user.UserID))
 	_ = u.cache.Delete(ctx, domain.AuthRecoveryCodeKey(email))
 	u.logger.Info("recover confirm: account unlocked, secret updated", "user_id", user.UserID)

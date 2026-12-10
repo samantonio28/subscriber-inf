@@ -12,11 +12,15 @@ import (
 
 // LoginUC — первый фактор аутентификации (email + пароль) и запуск второго:
 // при успешной проверке пароля генерируется одноразовый код, который
-// отправляется пользователю на email.
+// отправляется пользователю на email (по SMTP).
 //
-// Ограничение попыток ввода: после MaxLoginAttempts подряд неверных паролей
-// аккаунт блокируется на LockDuration (флаг в Redis). Пароли сравниваются
-// с bcrypt-хэшем, в БД открытых паролей нет.
+// Эскалация защиты (бан — крайняя мера, ЛР №5):
+//   - 1..4 неверных пароля подряд → обычный 401;
+//   - с 5-го неверного пароля каждая попытка входа требует капчу
+//     (ErrCaptchaRequired → HTTP 428); капча одноразовая: после каждой
+//     неверной попытки нужна новая;
+//   - 20-й неверный пароль → бан аккаунта на BanDuration (ErrAccountLocked → 423).
+// Пароли сравниваются с bcrypt-хэшем, коды 2FA хранятся в Redis ТОЛЬКО как хэши.
 type LoginUC struct {
 	userR  domain.UserRepository
 	cache  domain.AuthCache
@@ -41,8 +45,10 @@ func NewLoginUC(userR domain.UserRepository, cache domain.AuthCache, mail domain
 }
 
 type LoginDTO struct {
-	Email  string
-	Secret string
+	Email         string
+	Secret        string
+	CaptchaID     string // требуется при failures >= CaptchaAfterFailures
+	CaptchaAnswer string
 }
 
 // Login проверяет первый фактор и отправляет код 2FA на email.
@@ -74,6 +80,38 @@ func (u *LoginUC) Login(ctx context.Context, dto LoginDTO) (uuid.UUID, error) {
 		return uuid.Nil, domain.ErrAccountLocked
 	}
 
+	// Капча-гейт: с 5-й неверной попытки каждая попытка входа требует капчу.
+	failures := u.currentFailures(ctx, user.UserID)
+	if failures >= domain.CaptchaAfterFailures {
+		ok, err := u.cache.Exists(ctx, domain.AuthCaptchaKey(dto.CaptchaID))
+		if err != nil {
+			u.logger.Error("failed to check captcha", "error", err, "user_id", user.UserID)
+			return uuid.Nil, fmt.Errorf("check captcha: %w", err)
+		}
+		// Капча не передана или уже использована/истекла — предлагаем новую.
+		if !ok {
+			u.logger.Info("login rejected: captcha required", "user_id", user.UserID, "failures", failures)
+			return uuid.Nil, domain.ErrCaptchaRequired
+		}
+		// Читаем хэш ответа ДО удаления: после Delete ключ недоступен.
+		stored, err := u.cache.Get(ctx, domain.AuthCaptchaKey(dto.CaptchaID))
+		if err != nil {
+			// Ключ исчез между Exists и Get (потрачен другим запросом) или истёк.
+			u.logger.Info("login rejected: captcha consumed", "user_id", user.UserID)
+			return uuid.Nil, domain.ErrCaptchaRequired
+		}
+		// Одноразовая: удаляем сразу после чтения, чтобы ответ нельзя было
+		// переиспользовать (даже если пароль окажется неверным).
+		if err := u.cache.Delete(ctx, domain.AuthCaptchaKey(dto.CaptchaID)); err != nil {
+			u.logger.Warn("failed to consume captcha", "error", err)
+		}
+		if !domain.CheckAuthCode(stored, dto.CaptchaAnswer) {
+			// Ответ неверный — просим новую капчу (428).
+			u.logger.Info("login rejected: wrong captcha answer", "user_id", user.UserID)
+			return uuid.Nil, domain.ErrInvalidCaptcha
+		}
+	}
+
 	// Первый фактор: пароль.
 	if !CheckSecret(user.Password, dto.Secret) {
 		return uuid.Nil, u.registerFailedAttempt(ctx, user)
@@ -90,23 +128,31 @@ func (u *LoginUC) Login(ctx context.Context, dto LoginDTO) (uuid.UUID, error) {
 	return user.UserID, nil
 }
 
-// registerFailedAttempt инкрементирует счётчик подряд идущих неудачных
-// попыток входа и блокирует аккаунт при превышении MaxLoginAttempts.
-func (u *LoginUC) registerFailedAttempt(ctx context.Context, user domain.User) error {
-	failures := 0
-	if raw, err := u.cache.Get(ctx, domain.AuthFailuresKey(user.UserID)); err == nil {
-		if n, parseErr := strconv.Atoi(raw); parseErr == nil {
-			failures = n
-		}
+// currentFailures читает текущий счётчик неудачных попыток входа.
+func (u *LoginUC) currentFailures(ctx context.Context, userID uuid.UUID) int {
+	raw, err := u.cache.Get(ctx, domain.AuthFailuresKey(userID))
+	if err != nil {
+		return 0
 	}
-	failures++
-	if failures >= domain.MaxLoginAttempts {
-		if err := u.cache.Set(ctx, domain.AuthLockKey(user.UserID), "1", domain.LockDuration); err != nil {
-			u.logger.Error("failed to lock account", "error", err, "user_id", user.UserID)
-			return fmt.Errorf("lock account: %w", err)
+	n, parseErr := strconv.Atoi(raw)
+	if parseErr != nil {
+		return 0
+	}
+	return n
+}
+
+// registerFailedAttempt инкрементирует счётчик подряд идущих неудачных
+// попыток входа: с 5-й попытки клиенту потребуется капча, на 20-й аккаунт
+// банится на BanDuration.
+func (u *LoginUC) registerFailedAttempt(ctx context.Context, user domain.User) error {
+	failures := u.currentFailures(ctx, user.UserID) + 1
+	if failures >= domain.BanAfterFailures {
+		if err := u.cache.Set(ctx, domain.AuthLockKey(user.UserID), "1", domain.BanDuration); err != nil {
+			u.logger.Error("failed to ban account", "error", err, "user_id", user.UserID)
+			return fmt.Errorf("ban account: %w", err)
 		}
 		_ = u.cache.Delete(ctx, domain.AuthFailuresKey(user.UserID))
-		u.logger.Warn("account locked after too many failed attempts", "user_id", user.UserID, "attempts", failures)
+		u.logger.Warn("account banned after too many failed password attempts", "user_id", user.UserID, "attempts", failures)
 		return domain.ErrAccountLocked
 	}
 	if err := u.cache.Set(ctx, domain.AuthFailuresKey(user.UserID), strconv.Itoa(failures), domain.FailuresTTL); err != nil {
@@ -124,8 +170,9 @@ func (u *LoginUC) sendAuthCode(ctx context.Context, user domain.User) error {
 		u.logger.Error("failed to generate auth code", "error", err)
 		return fmt.Errorf("generate auth code: %w", err)
 	}
-	if err := u.cache.Set(ctx, domain.AuthCodeKey(user.UserID), code, domain.AuthCodeTTL); err != nil {
-		u.logger.Error("failed to store auth code", "error", err, "user_id", user.UserID)
+	// В Redis хранится ТОЛЬКО хэш кода (SHA-256), не сам код.
+	if err := u.cache.Set(ctx, domain.AuthCodeKey(user.UserID), domain.HashAuthCode(code), domain.AuthCodeTTL); err != nil {
+		u.logger.Error("failed to store auth code hash", "error", err, "user_id", user.UserID)
 		return fmt.Errorf("store auth code: %w", err)
 	}
 	if err := u.mail.Send(ctx, user.Email, "Код подтверждения входа", domain.SendAuthCodeLetter(code)); err != nil {

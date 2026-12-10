@@ -31,6 +31,21 @@ services:
       retries: 10
     restart: always
 
+  # ЛР5: SMTP-сервер для реальной отправки писем с одноразовыми кодами.
+  # SMTP на :1025 (сервис шлёт сюда), HTTP API/UI на :8025 (BDD-тесты читают код).
+  mailpit_test:
+    image: axllent/mailpit:latest
+    container_name: subscriber-inf-mailpit-test
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+    healthcheck:
+      test: ["CMD", "mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: always
+
   redis_test:
     image: redis:7-alpine
     container_name: subscriber-inf-redis-test

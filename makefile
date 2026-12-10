@@ -143,7 +143,7 @@ service-up:
 		echo "Сервис уже запущен (PID $$(cat $(E2E_SERVICE_PID)))"; \
 	else \
 		go build -o $(E2E_SERVICE_BIN) ./cmd/; \
-		CONFIG_PATH=configs/postgres_test.yaml REDIS_URL=localhost:6380 $(E2E_SERVICE_BIN) > $(E2E_SERVICE_LOG) 2>&1 & \
+		CONFIG_PATH=configs/postgres_test.yaml REDIS_URL=localhost:6380 SMTP_HOST=localhost:1025 $(E2E_SERVICE_BIN) > $(E2E_SERVICE_LOG) 2>&1 & \
 		echo $$! > $(E2E_SERVICE_PID); \
 	fi
 	@for i in $$(seq 1 30); do \

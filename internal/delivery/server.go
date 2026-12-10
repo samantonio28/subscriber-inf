@@ -91,12 +91,13 @@ type SubsServer struct {
 	DeleteServiceFromFavoritesUC usecase.DeleteServiceFromFavoritesUC
 	ListUserFavoritesUC          usecase.ListUserFavoritesUC
 	ListFavoritesByServiceUC     usecase.ListFavoritesByServiceUC
-	// Auth usecases (ЛР №5): 2FA по email, лимит попыток, блокировка/восстановление
+	// Auth usecases (ЛР №5): 2FA по email, капча, лимит попыток, бан/восстановление
 	RegisterAuthUC   usecase.RegisterAuthUC
 	LoginUC          usecase.LoginUC
 	VerifyAuthCodeUC usecase.VerifyAuthCodeUC
 	ChangePasswordUC usecase.ChangePasswordUC
 	RecoverAuthUC    usecase.RecoverAuthUC
+	CaptchaUC        usecase.CaptchaUC
 	logger           *logger.LogrusLogger
 }
 
@@ -223,11 +224,23 @@ func NewSubsServer(
 		return nil, fmt.Errorf("failed to create ListFavoritesByServiceUC: %w", err)
 	}
 
-	// Auth usecases (ЛР №5): состояние (коды, блокировки) — в Redis,
-	// письма с одноразовыми кодами — через Mailer (outbox в Redis).
-	mailer, err := service.NewOutboxMailer(redisClient)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create OutboxMailer: %w", err)
+	// Auth usecases (ЛР №5): состояние (коды/капчи как хэши, баны) — в Redis.
+	// Письма с одноразовыми кодами: при заданном SMTP_HOST — реальная SMTP-отправка
+	// (в тестовых стендах — Mailpit), иначе — Redis-outbox (dev-эмуляция почты).
+	var mailer domain.Mailer
+	if smtpHost := service.SMTPHost(); smtpHost != "" {
+		mailer, err = service.NewSMTPMailer(smtpHost, "")
+		if err != nil {
+			return nil, fmt.Errorf("failed to create SMTPMailer: %w", err)
+		}
+		logger.Info("mailer: SMTP enabled", "host", smtpHost)
+	} else {
+		outboxMailer, mailerErr := service.NewOutboxMailer(redisClient)
+		if mailerErr != nil {
+			return nil, fmt.Errorf("failed to create OutboxMailer: %w", mailerErr)
+		}
+		mailer = outboxMailer
+		logger.Info("mailer: redis outbox (SMTP_HOST not set)")
 	}
 	registerAuthUC, err := usecase.NewRegisterAuthUC(userRepo, logger)
 	if err != nil {
@@ -248,6 +261,10 @@ func NewSubsServer(
 	recoverAuthUC, err := usecase.NewRecoverAuthUC(userRepo, redisClient, mailer, logger)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create RecoverAuthUC: %w", err)
+	}
+	captchaUC, err := usecase.NewCaptchaUC(redisClient, logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create CaptchaUC: %w", err)
 	}
 
 	return &SubsServer{
@@ -288,6 +305,7 @@ func NewSubsServer(
 		VerifyAuthCodeUC: *verifyAuthCodeUC,
 		ChangePasswordUC: *changePasswordUC,
 		RecoverAuthUC:    *recoverAuthUC,
+		CaptchaUC:        *captchaUC,
 		logger:           logger,
 	}, nil
 }
