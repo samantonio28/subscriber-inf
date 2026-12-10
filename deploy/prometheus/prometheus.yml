@@ -8,10 +8,27 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets:
-          # основной стек (чтение 2:1:1)
-          - 'backend:8080'
-          - 'backend-read1:8081'
-          - 'backend-read2:8082'
-          # /mirror (отдельная версия приложения)
-          - 'mirror-backend:8080'
-          - 'mirror-backend-read:8080'
+          # gateway (BFF): запись + 2 read + mirror
+          - 'gateway:8081'
+          - 'gateway-read1:8081'
+          - 'gateway-read2:8081'
+          - 'gateway-mirror:8081'
+          # users-svc
+          - 'users-svc:8091'
+          - 'users-read1:8092'
+          - 'users-read2:8093'
+          - 'users-mirror:8094'
+          # catalog-svc
+          - 'catalog-svc:8101'
+          - 'catalog-read1:8102'
+          - 'catalog-read2:8103'
+          - 'catalog-mirror:8104'
+          # subs-svc
+          - 'subs-svc:8111'
+          - 'subs-read1:8112'
+          - 'subs-read2:8113'
+          - 'subs-mirror:8114'
+          # stats-svc (3 равных экземпляра)
+          - 'stats-svc:8121'
+          - 'stats-svc2:8122'
+          - 'stats-svc3:8123'

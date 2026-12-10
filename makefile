@@ -1,20 +1,5 @@
-TEST_DIR=.
-TEST_USECASE_DIR=./internal/usecase
-TEST_SERVICE_DIR=./internal/service
-
-test: integration
-
-usecase:
-	go clean -testcache
-	@echo "Начало тестирования use case"
-	go test -v $(TEST_USECASE_DIR)/...
-	@echo "Конец тестирования use case"
-
-integration:
-	go clean -testcache
-	@echo "Запуск интеграционных тестов (требуется запущенная БД)"
-	go test -v $(TEST_SERVICE_DIR) -run ".*Integration.*"
-	@echo "Интеграционные тесты завершены"
+# (unit/интеграционные тесты монолитных usecase удалены вместе с монолитом —
+#  их заменили HTTP-проверки web-check + soa-check)
 
 # OpenAPI-линтер (Redocly) по openapi.yaml
 lint-api:
@@ -122,6 +107,22 @@ web-check:
 build-cli:
 	@mkdir -p deploy/bin
 	@go build -ldflags "-s -w" -o deploy/bin/subscriber-cli ./cmd/cli
+
+# ===== Сидирование 3 БД SOA-стенда (WebLab #6) =====
+seed:
+	docker compose run --rm seed
+
+# ===== SOA-проверки (сага, идемпотентность, отказ, трассировки) =====
+soa-check:
+	@bash deploy/soa-check.sh
+
+# ===== Демонстрация межсервисного взаимодействия (сага + трейс из Tempo) =====
+demo-saga:
+	@bash deploy/demo-saga.sh
+
+# ===== Документация (C4-презентация и др.) на http://localhost:8096 =====
+docs:
+	python3 -m http.server 8096 --directory documentation
 
 # ===== Нагрузочный тест (k6) WebLab #5 =====
 # k6 запускается внутри compose-сети и бьёт по nginx:80 (внутренний порт).

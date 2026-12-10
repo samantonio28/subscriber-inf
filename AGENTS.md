@@ -21,75 +21,67 @@
 **Входит в scope:** CRUD подписок, применение промокодов, покупка по тарифу, расчёт затрат, промокоды, тарифы, пользователи, сводная статистика.
 
 **Вне scope (на текущий этап):**
-- авторизация/разграничение ролей — WebLab #3+;
-- декомпозиция на сервисы (SOA) — WebLab #6;
 - полноценный UI/UX — WebLab #7–#9.
+
+**SOA (WebLab #6):** бэкенд декомпозирован — gateway (BFF) + users-svc + catalog-svc + subs-svc + stats-svc,
+3 БД (users_db/catalog_db/subs_db), REST между сервисами, RabbitMQ для событий, OTel-трейсы в Tempo.
 
 ## Ссылки на требования и ADR
 
 - `WebLab1.md` — цель, требования (функц./нефункц.), сценарии, диаграммы.
 - ADR — раздел 11 в `WebLab1.md` (ADR-1: PostgreSQL+Redis; ADR-2: модульный монолит).
-- `doc.yaml` — OpenAPI 3.0, текущий источник истины для кодогенерации (`go generate`).
-- `openapi.yaml` — REST OpenAPI 3.1 (`/api/v2`), спроектирован в WebLab #2 (`WebLab2.md`), реализован в WebLab #3 (`WebLab3.md`).
-- `internal/api/v2/`, `internal/delivery/server_v2.go` — реализация нового API; `cmd/cli` — CLI поверх HTTP-клиента.
+- `doc.yaml` — OpenAPI 3.0 (v1) — источник кодогенерации (`go generate`).
+- `openapi.yaml` — REST OpenAPI 3.1 (`/api/v2`), внешний контракт (WebLab #2/#3, не менялся с тех пор).
+- `internal/gateway/` — реализация обоих контрактов поверх клиентов сервисов; `cmd/cli` — CLI поверх HTTP-клиента.
 - `documentation/project.md`, `documentation/diagrams/` — материалы из ППО.
 - `WebLab5.md` — итоговый документ WebLab #5 (балансировка 2:1:1, `/mirror`, репликация, кэш/gzip, `/monitoring`, k6).
+- `WebLab6.md` — итоговый документ WebLab #6 (SOA: сервисы, контракты, трассировки).
+- `documentation/adr/ADR-3-decomposition.md` — ADR декомпозиции (варианты, решения).
+- `documentation/contracts/internal-api.md`, `documentation/contracts/events.md` — внутренние REST-контракты и схема событий RabbitMQ.
+- `cmd/{gateway,usersvc,catalogsvc,subsvc,statssvc}` + `internal/{httpx,tracing,svcclient,events,...svc}` — SOA-архитектура (монолит удалён).
 
 ## Структура репозитория
 
 ```
-subscriber-inf/               # бэкенд (Go)
-  cmd/main.go                 # точка входа HTTP-сервера
-  cmd/cli/main.go             # CLI-интерфейс
-  internal/domain/            # сущности и интерфейсы
-  internal/usecase/           # бизнес-логика
-  internal/service/           # репозитории (Postgres) + mysql/ (адаптер MySQL)
-  internal/delivery/          # HTTP-обработчики (server.go и др.)
-  internal/api/               # сгенерированный код (gitignored, go generate)
-  migrations/                 # SQL-миграции Postgres
-  migrations_mysql/           # MySQL-схема (экспериментально)
-  configs/                    # конфиги (database.yaml — postgres)
-  deploy/                     # WebLab #4+#5: nginx.conf, static/, http-check.sh, k6/, prometheus/, promtail/, loki/, grafana/, postgres-replica/
-  documentation/              # документация, диаграммы, скриншоты
-  WebLab1.md                  # итоговый документ WebLab #1
-  WebLab4.md                  # итоговый документ WebLab #4 (стенд, маршруты)
-  WebLab5.md                  # итоговый документ WebLab #5 (балансировка, /mirror, репликация, мониторинг)
-subscriber-inf-frontend/      # Vue 3 SPA (отдельный репозиторий)
+subscriber-inf/                   # бэкенд (Go, SOA)
+  cmd/gateway|usersvc|catalogsvc|subsvc|statssvc|cli   # точки входа сервисов
+  internal/gateway/               # BFF: реализация v1+v2 ServerInterface поверх клиентов
+  internal/{usersvc,catalogsvc,subsvc,statssvc}/       # доменные сервисы (+ handlers)
+  internal/{httpx,tracing,svcclient,events}/           # общая обвязка: сервер, OTel, клиент, брокер
+  internal/service/               # репозитории Postgres (user/service/plan/promocode/user_service) + redis-кэши
+  internal/domain/                # сущности и интерфейсы
+  internal/api/                   # сгенерированный код (gitignored, go generate)
+  migrations/                     # 3 БД: 001_roles, 002_databases, 010_users_db, 011_catalog_db, 012_subs_db
+  configs/                        # конфиги (database.yaml — postgres)
+  scripts/seed/                   # сидирование 3 БД
+  deploy/                         # nginx.conf, static/, http-check.sh, soa-check.sh, k6/, prometheus/, promtail/, loki/, grafana/, tempo/, postgres-replica/
+  documentation/                  # диаграммы, contracts/ (внутренние API и события), adr/
+  WebLab1.md … WebLab6.md         # итоговые документы лабораторных
+subscriber-inf-frontend/          # Vue 3 SPA (отдельный репозиторий)
 ```
 
 ## Команды запуска и проверки
 
 ```bash
-# Стенд WebLab #5 (nginx/openresty — единая точка входа :9090; всё остальное внутреннее)
-# Состав: nginx + backend(запись) + backend-read1/read2(только чтение, роль reader)
-#         + mirror-backend/mirror-backend-read(/mirror за репликой) + postgres(primary)
-#         + postgres-replica(standby) + redis + swagger-ui + adminer
-#         + prometheus + loki + promtail + grafana(/monitoring)
+# Стенд WebLab #6 (SOA): nginx/openresty :9090 → gateway (BFF) → 4 доменных сервиса
+# gateway ×4 (write/read1/read2/mirror), users|catalog|subs ×4 (w/read1/read2/mirror), stats ×3
+# + postgres(primary)+replica, redis, rabbitmq, tempo, prometheus, loki, promtail, grafana, swagger, adminer
 cd ~/study/web/subscriber-inf && docker compose up -d --build
 
-# HTTP-проверки стенда (40 проверок: маршруты, /mirror, /monitoring, кэш, gzip, Server)
-cd ~/study/web/subscriber-inf && make web-check
+# Сидирование 3 БД (users_db/catalog_db/subs_db)
+cd ~/study/web/subscriber-inf && make seed
 
-# Нагрузочный тест k6 (внутри compose-сети, бьёт по nginx:80)
-cd ~/study/web/subscriber-inf && make load-test
+# Проверки
+cd ~/study/web/subscriber-inf && make web-check    # 40 HTTP-проверок внешнего контракта
+cd ~/study/web/subscriber-inf && make soa-check    # 14 SOA-проверок (сага, идемпотентность, отказ, трейсы)
+cd ~/study/web/subscriber-inf && make load-test    # k6
 
-# Наблюдаемость: Grafana на http://localhost:9090/monitoring/ (admin/admin)
-# Prometheus метрики инстансов — по /metrics (backend:8080, read1:8081, read2:8082, mirror*)
-
+# Наблюдаемость: http://localhost:9090/monitoring/ (admin/admin) — Grafana + Tempo (трейсы) + Loki
 # Полный стек dev (из папки web/): backend 8080, frontend 3000, postgres 8001, redis 6380
 cd ~/study/web && docker compose up -d --build
 
-# Наполнение БД тестовыми данными (postgres внутренний — запускать ВНУТРИ контейнера)
-docker compose exec backend sh -c "cd scripts && go run gen_data.go"
-
 # Генерация кода из OpenAPI (internal/api, pkg/clients, generated)
 cd ~/study/web/subscriber-inf && go generate
-
-# Тесты юзкейсов (unit)
-cd ~/study/web/subscriber-inf && make usecase
-
-# Интеграционные тесты (требуют запущенную БД)
-cd ~/study/web/subscriber-inf && make integration
 
 # OpenAPI-линтер (WebLab #2)
 cd ~/study/web/subscriber-inf && make lint-api
@@ -105,11 +97,14 @@ cd ~/study/web/subscriber-inf && make demo-1   # ...или пошагово: dem
 ## Границы изменений / правила
 
 - `internal/api/`, `pkg/clients/`, `generated/` — сгенерированный код, руками не править (перегенерировать `go generate`).
-- Источник истины по API — `doc.yaml`; при изменении контракта сначала править его, потом код.
+- Источник истины по внешнему API — `openapi.yaml` (v2) и `doc.yaml` (v1); внутренние контракты — `documentation/contracts/`.
 - Секреты и реальные персональные данные в задания агенту не включать.
-- **WebLab #5:** env бэкенда — `INSTANCE` (имя для метрик/`X-Backend`), `READ_ONLY=true` (блок записи 403),
-  `POOL_MAX_CONNS` (размер пула БД), `DB_USER`/`DB_PASSWORD` (роль: `postgres` на запись, `reader` на чтение).
-- **Роли БД:** `reader` (только SELECT, миграция `014`) — для `backend-read1/read2`; `replicator` — для стриминга.
-- **Репликация:** `postgres` = primary, `postgres-replica` = standby (entrypoint `deploy/postgres-replica/entrypoint.sh`);
-  `/mirror` читает с реплики, пишет в primary. При пересборке бэкендов — `docker compose restart nginx`
-  (nginx кэширует IP upstream-контейнеров).
+- **WebLab #6 (SOA):** внешние запросы всегда через gateway; сервисы общаются только по внутренним контрактам
+  (`/internal/...`) и событиям RabbitMQ; БД сервиса доступна только ему (users_db/catalog_db/subs_db).
+- **Env сервисов:** `PORT`, `INSTANCE`, `READ_ONLY`, `DB_HOST/DB_USER/DB_PASSWORD/DB_NAME`, `REDIS_URL`,
+  `RABBITMQ_URL`, `TEMPO_URL`, `USERS_URL`/`CATALOG_URL`/`SUBS_URL`/`STATS_URL` (адреса соседей по режиму),
+  `GATEWAY_MODE=write|read|mirror` (gateway).
+- **Роли БД:** `postgres` (владелец, write-инстансы), `reader` (read-инстансы), `replicator` (стриминг).
+- **Грабли:** nginx кэширует IP upstream — после пересоздания контейнеров `docker compose restart nginx`;
+  `/internal/subs/purchase` и `/total-costs` регистрируются ДО `/internal/subs/{id}` (mux); поля логов —
+  Info на Entry, не на Logger; golang:1.26-alpine (go.mod 1.26).

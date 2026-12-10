@@ -48,4 +48,15 @@
 - **Принятое решение:** primary-replica (streaming) для `/mirror` + read-only БД-роль `reader` для основных read-инстансов — два разных механизма «только чтение» (роль на primary и физический standby).
 - **Исправленные баги (запуск/отладка):** (1) миграция `011` дублировала RLS-политики `010` и роняла цепочку миграций → сделана идемпотентной, иначе `012/013/014` не применялись; (2) в реплике `grep primary_conninfo` находил закомментированную строку → `^primary_conninfo`; (3) compose-`entrypoint` не наследует CMD → `exec docker-entrypoint.sh postgres` явно; (4) `max_fails=1` выбивал read-only из ротации → `max_fails=3`; (5) `go run` хрупок → бинарник; (6) пул БД 10 → `POOL_MAX_CONNS=40` на write-инстансах; (7) Grafana под-subpath redirect-петля → `proxy_pass` без среза.
 
+## WebLab #6 — Backender (SOA)
+
+- **Задача:** декомпозировать монолит на 4 доменных сервиса + BFF (users/catalog/subs/stats + gateway), 3 БД, синхронный REST + RabbitMQ, OTel-трейсы в Tempo, каждый сервис ×3–4 экземпляра с сохранением баланса 2:1:1 и /mirror из WebLab #5, тайм-ауты/ретраи/идемпотентность, демонстрация отказа.
+- **Инструмент/модель:** Claude Code + Go (gorilla/mux, pgx, otel SDK, amqp091-go) + RabbitMQ 3.13 + Tempo 2.6 + Docker Compose (31 контейнер).
+- **Ссылки на результат:** `cmd/{gateway,usersvc,catalogsvc,subsvc,statssvc}`, `internal/{httpx,tracing,svcclient,events,usersvc,catalogsvc,subsvc,statssvc,gateway}`, `migrations/` (3 БД), `documentation/contracts/{internal-api,events}.md`, `documentation/adr/ADR-3-decomposition.md`, `deploy/{nginx.conf,soa-check.sh,tempo/}`, `scripts/seed/`, `WebLab6.md`.
+- **Проверки:** `make web-check` 40/40 (внешний контракт не изменился); `make soa-check` 14/14 (сага с проверкой баланса, идемпотентность списания, cross-service промокод, read-only 403, отказ catalog-svc → 503 → восстановление, событие → инвалидация кэша stats, трейсы в Tempo, trace_id в Loki, 2:1:1); k6 272 тыс. запросов 0 ошибок.
+- **Принятое решение (границы):** декомпозиция по бизнес-возможностям (users/catalog/subs/stats + BFF) вместо технических слоёв Gateway/Data/Core — слои прямо запрещены заданием и не дают изоляции данных; сравнение трёх вариантов — в ADR-3.
+- **Компромисс надёжности:** синхронная сага покупки (3 межсервисных вызова, компенсация возвратом баланса) вместо асинхронной choreography — проще и достаточно для локального стенда, ценой связности по времени; обменены денормализацией `service_name` (снапшот при покупке, без JOIN catalog_db).
+- **Исправленные баги (запуск/отладка):** (1) поля логов терялись (`WithFields().Logger.Info()` → вызов Info на Entry) — из-за этого в логах не было trace_id/method/path; (2) pgx не сканирует DATE в string → time.Time + форматирование; (3) маршруты `/internal/subs/total-costs` и `/purchase` совпадали с `{id}` (mux) → регистрация до параметрического маршрута; (4) `/mirror`-запись билась в read-only mirror-инстансы → `Split`-клиент gateway направляет запись в write-инстансы; (5) go.mod поднялся до 1.26 (otelhttp) → образ golang:1.26-alpine; (6) Tempo 2.6 не знает `limits_config` → удалён; (7) golang 1.26 убрал `sql.NullString`-сканы дат — переписаны на NullTime.
+
+
 

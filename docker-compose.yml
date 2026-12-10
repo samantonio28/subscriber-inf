@@ -1,8 +1,11 @@
-# WebLab #5 — WEB SERVER v2.0 (стенд)
-# Балансировка чтения 2:1:1, запись на один узел, /mirror за репликой БД,
-# кэш+gzip, подмена Server, /monitoring (Prometheus+Loki+Grafana).
+# WebLab #6 — SOA-стенд: 4 доменных сервиса + gateway, каждый в нескольких
+# экземплярах (write/read/mirror), RabbitMQ для событий, Tempo для трейсингов.
 #
 # Единая точка входа — nginx (openresty) на :9090. Всё остальное внутреннее.
+# Режимы экземпляров:
+#   gateway:   -w (запись+чтение, вес 2) / -read1 / -read2 (READ_ONLY) / -mirror
+#   users/catalog/subs: -w (владелец, primary) / -read1 / -read2 (reader) / -mirror (реплика)
+#   stats: 3 равных экземпляра (конкурентные потребители RabbitMQ)
 
 x-backend-build: &backend-build
   image: subscriber-inf-backend
@@ -11,7 +14,7 @@ x-backend-build: &backend-build
     dockerfile: Dockerfile
 
 services:
-  # ---------- Единая точка входа ----------
+  # ==================== Единая точка входа ====================
   nginx:
     image: openresty/openresty:alpine
     ports:
@@ -26,71 +29,154 @@ services:
       - ./deploy/.htpasswd:/etc/nginx/.htpasswd:ro
       - nginx_cache:/var/cache/nginx
     depends_on:
-      - backend
-      - backend-read1
-      - backend-read2
-      - mirror-backend
-      - mirror-backend-read
+      - gateway
+      - gateway-read1
+      - gateway-read2
+      - gateway-mirror
       - swagger-ui
       - adminer
       - grafana
     restart: unless-stopped
 
-  # ---------- Основной бэкенд на запись (primary БД, вес 2) ----------
-  backend:
+  # ==================== Gateway (BFF, внешний API v1+v2) ====================
+  gateway:
     <<: *backend-build
+    command: ["/app/bin/gateway"]
     environment:
-      REDIS_URL: "redis:6379"
-      DB_TYPE: "postgres"
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
-      DB_USER: "postgres"
-      DB_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
-      DB_NAME: "dev"
-      PORT: "8080"
-      INSTANCE: "backend"
-      POOL_MAX_CONNS: "40"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-
-  # ---------- Read-only инстансы (роль reader, только SELECT) ----------
-  backend-read1:
-    <<: *backend-build
-    environment:
-      REDIS_URL: "redis:6379"
-      DB_TYPE: "postgres"
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
-      DB_USER: "reader"
-      DB_PASSWORD: "readpass"
-      DB_NAME: "dev"
+      GATEWAY_MODE: "write"
+      INSTANCE: "gateway"
       PORT: "8081"
-      INSTANCE: "backend-read1"
+      REDIS_URL: "redis:6379"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      TEMPO_URL: "tempo:4318"
+      USERS_URL: "http://users-svc:8091"
+      CATALOG_URL: "http://catalog-svc:8101"
+      SUBS_URL: "http://subs-svc:8111"
+      STATS_URL: "http://stats-svc:8121"
+    depends_on:
+      - users-svc
+      - catalog-svc
+      - subs-svc
+      - stats-svc
+      - rabbitmq
+    restart: unless-stopped
+
+  gateway-read1:
+    <<: *backend-build
+    command: ["/app/bin/gateway"]
+    environment:
+      GATEWAY_MODE: "read"
+      INSTANCE: "gateway-read1"
       READ_ONLY: "true"
+      PORT: "8081"
+      REDIS_URL: "redis:6379"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      TEMPO_URL: "tempo:4318"
+      USERS_URL: "http://users-read1:8092"
+      CATALOG_URL: "http://catalog-read1:8102"
+      SUBS_URL: "http://subs-read1:8112"
+      STATS_URL: "http://stats-svc:8121"
+    depends_on:
+      - users-svc
+      - catalog-svc
+      - subs-svc
+      - stats-svc
+    restart: unless-stopped
+
+  gateway-read2:
+    <<: *backend-build
+    command: ["/app/bin/gateway"]
+    environment:
+      GATEWAY_MODE: "read"
+      INSTANCE: "gateway-read2"
+      READ_ONLY: "true"
+      PORT: "8081"
+      REDIS_URL: "redis:6379"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      TEMPO_URL: "tempo:4318"
+      USERS_URL: "http://users-read2:8093"
+      CATALOG_URL: "http://catalog-read2:8103"
+      SUBS_URL: "http://subs-read2:8113"
+      STATS_URL: "http://stats-svc:8122"
+    depends_on:
+      - users-svc
+      - catalog-svc
+      - subs-svc
+      - stats-svc
+    restart: unless-stopped
+
+  gateway-mirror:
+    <<: *backend-build
+    command: ["/app/bin/gateway"]
+    environment:
+      GATEWAY_MODE: "mirror"
+      INSTANCE: "gateway-mirror"
+      PORT: "8081"
+      REDIS_URL: "redis:6379"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      TEMPO_URL: "tempo:4318"
+      USERS_URL: "http://users-mirror:8094"
+      CATALOG_URL: "http://catalog-mirror:8104"
+      SUBS_URL: "http://subs-mirror:8114"
+      STATS_URL: "http://stats-svc:8121"
+    depends_on:
+      - users-mirror
+      - catalog-mirror
+      - subs-mirror
+    restart: unless-stopped
+
+  # ==================== users-svc (users_db) ====================
+  users-svc:
+    <<: *backend-build
+    command: ["/app/bin/usersvc"]
+    environment: &users-env
+      INSTANCE: "users-svc"
+      PORT: "8091"
+      DB_TYPE: "postgres"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_USER: "postgres"
+      DB_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
+      DB_NAME: "users_db"
+      REDIS_URL: "redis:6379"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      TEMPO_URL: "tempo:4318"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     restart: unless-stopped
 
-  backend-read2:
+  users-read1:
     <<: *backend-build
+    command: ["/app/bin/usersvc"]
     environment:
-      REDIS_URL: "redis:6379"
-      DB_TYPE: "postgres"
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
+      <<: *users-env
+      INSTANCE: "users-read1"
+      READ_ONLY: "true"
+      PORT: "8092"
       DB_USER: "reader"
       DB_PASSWORD: "readpass"
-      DB_NAME: "dev"
-      PORT: "8082"
-      INSTANCE: "backend-read2"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  users-read2:
+    <<: *backend-build
+    command: ["/app/bin/usersvc"]
+    environment:
+      <<: *users-env
+      INSTANCE: "users-read2"
       READ_ONLY: "true"
+      PORT: "8093"
+      DB_USER: "reader"
+      DB_PASSWORD: "readpass"
     depends_on:
       postgres:
         condition: service_healthy
@@ -98,41 +184,15 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # ---------- /mirror: отдельная версия приложения ----------
-  # Запись → postgres (primary); чтение балансируется на mirror-backend-read (реплика).
-  mirror-backend:
+  users-mirror:
     <<: *backend-build
+    command: ["/app/bin/usersvc"]
     environment:
-      REDIS_URL: "redis:6379"
-      DB_TYPE: "postgres"
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
-      DB_USER: "postgres"
-      DB_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
-      DB_NAME: "dev"
-      PORT: "8080"
-      INSTANCE: "mirror-backend"
-      POOL_MAX_CONNS: "40"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-
-  mirror-backend-read:
-    <<: *backend-build
-    environment:
-      REDIS_URL: "redis:6379"
-      DB_TYPE: "postgres"
+      <<: *users-env
+      INSTANCE: "users-mirror"
+      READ_ONLY: "true"
+      PORT: "8094"
       DB_HOST: "postgres-replica"
-      DB_PORT: "5432"
-      DB_USER: "postgres"
-      DB_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
-      DB_NAME: "dev"
-      PORT: "8080"
-      INSTANCE: "mirror-backend-read"
-      READ_ONLY: "true"
     depends_on:
       postgres-replica:
         condition: service_healthy
@@ -140,10 +200,216 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # ---------- БД: primary + standby-реплика (primary-replica) ----------
+  # ==================== catalog-svc (catalog_db) ====================
+  catalog-svc:
+    <<: *backend-build
+    command: ["/app/bin/catalogsvc"]
+    environment: &catalog-env
+      INSTANCE: "catalog-svc"
+      PORT: "8101"
+      DB_TYPE: "postgres"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_USER: "postgres"
+      DB_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
+      DB_NAME: "catalog_db"
+      REDIS_URL: "redis:6379"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      TEMPO_URL: "tempo:4318"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  catalog-read1:
+    <<: *backend-build
+    command: ["/app/bin/catalogsvc"]
+    environment:
+      <<: *catalog-env
+      INSTANCE: "catalog-read1"
+      READ_ONLY: "true"
+      PORT: "8102"
+      DB_USER: "reader"
+      DB_PASSWORD: "readpass"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  catalog-read2:
+    <<: *backend-build
+    command: ["/app/bin/catalogsvc"]
+    environment:
+      <<: *catalog-env
+      INSTANCE: "catalog-read2"
+      READ_ONLY: "true"
+      PORT: "8103"
+      DB_USER: "reader"
+      DB_PASSWORD: "readpass"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  catalog-mirror:
+    <<: *backend-build
+    command: ["/app/bin/catalogsvc"]
+    environment:
+      <<: *catalog-env
+      INSTANCE: "catalog-mirror"
+      READ_ONLY: "true"
+      PORT: "8104"
+      DB_HOST: "postgres-replica"
+    depends_on:
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ==================== subs-svc (subs_db) ====================
+  subs-svc:
+    <<: *backend-build
+    command: ["/app/bin/subsvc"]
+    environment: &subs-env
+      INSTANCE: "subs-svc"
+      PORT: "8111"
+      DB_TYPE: "postgres"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_USER: "postgres"
+      DB_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
+      DB_NAME: "subs_db"
+      REDIS_URL: "redis:6379"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      TEMPO_URL: "tempo:4318"
+      USERS_URL: "http://users-svc:8091"
+      CATALOG_URL: "http://catalog-svc:8101"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  subs-read1:
+    <<: *backend-build
+    command: ["/app/bin/subsvc"]
+    environment:
+      <<: *subs-env
+      INSTANCE: "subs-read1"
+      READ_ONLY: "true"
+      PORT: "8112"
+      DB_USER: "reader"
+      DB_PASSWORD: "readpass"
+      USERS_URL: "http://users-read1:8092"
+      CATALOG_URL: "http://catalog-read1:8102"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  subs-read2:
+    <<: *backend-build
+    command: ["/app/bin/subsvc"]
+    environment:
+      <<: *subs-env
+      INSTANCE: "subs-read2"
+      READ_ONLY: "true"
+      PORT: "8113"
+      DB_USER: "reader"
+      DB_PASSWORD: "readpass"
+      USERS_URL: "http://users-read2:8093"
+      CATALOG_URL: "http://catalog-read2:8103"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  subs-mirror:
+    <<: *backend-build
+    command: ["/app/bin/subsvc"]
+    environment:
+      <<: *subs-env
+      INSTANCE: "subs-mirror"
+      READ_ONLY: "true"
+      PORT: "8114"
+      DB_HOST: "postgres-replica"
+      USERS_URL: "http://users-mirror:8094"
+      CATALOG_URL: "http://catalog-mirror:8104"
+    depends_on:
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ==================== stats-svc (без БД, Redis read model) ====================
+  stats-svc:
+    <<: *backend-build
+    command: ["/app/bin/statssvc"]
+    environment: &stats-env
+      INSTANCE: "stats-svc"
+      PORT: "8121"
+      REDIS_URL: "redis:6379"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      TEMPO_URL: "tempo:4318"
+      USERS_URL: "http://users-svc:8091"
+      CATALOG_URL: "http://catalog-svc:8101"
+      SUBS_URL: "http://subs-svc:8111"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  stats-svc2:
+    <<: *backend-build
+    command: ["/app/bin/statssvc"]
+    environment:
+      <<: *stats-env
+      INSTANCE: "stats-svc2"
+      PORT: "8122"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  stats-svc3:
+    <<: *backend-build
+    command: ["/app/bin/statssvc"]
+    environment:
+      <<: *stats-env
+      INSTANCE: "stats-svc3"
+      PORT: "8123"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ==================== БД: primary + standby (все три БД кластера) ====================
   postgres:
     image: postgres:15-alpine
-    command: ["postgres", "-c", "max_connections=200"]
+    command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
@@ -161,7 +427,7 @@ services:
   postgres-replica:
     image: postgres:15-alpine
     entrypoint: ["/bin/sh", "/opt/replica-entrypoint.sh"]
-    command: ["postgres", "-c", "max_connections=200"]
+    command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
@@ -181,7 +447,7 @@ services:
       start_period: 60s
     restart: unless-stopped
 
-  # ---------- Redis (общий кэш) ----------
+  # ==================== Общая инфраструктура ====================
   redis:
     image: redis:7-alpine
     healthcheck:
@@ -191,7 +457,16 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # ---------- Swagger UI ----------
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
   swagger-ui:
     image: swaggerapi/swagger-ui
     environment:
@@ -200,14 +475,29 @@ services:
       - ./openapi.yaml:/openapi.yaml:ro
     restart: unless-stopped
 
-  # ---------- Админка БД (за /admin, basic-auth) ----------
   adminer:
     image: adminer
     environment:
       ADMINER_DEFAULT_SERVER: postgres
     restart: unless-stopped
 
-  # ---------- Наблюдаемость (/monitoring) ----------
+  # ==================== Сидирование (разовый прогон) ====================
+  seed:
+    <<: *backend-build
+    command: ["/app/bin/seed"]
+    environment:
+      DB_HOST: "postgres"
+      DB_PASSWORD: "${POSTGRES_PASSWORD:-secret}"
+      SEED_USERS: "200"
+      SEED_SUBS: "500"
+      SEED_PAYMENTS: "500"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["seed"]
+    restart: "no"
+
+  # ==================== Наблюдаемость (/monitoring) ====================
   prometheus:
     image: prom/prometheus:v2.55.1
     command:
@@ -236,6 +526,14 @@ services:
       - loki
     restart: unless-stopped
 
+  tempo:
+    image: grafana/tempo:2.6.0
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./deploy/tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:11.2.0
     environment:
@@ -256,4 +554,5 @@ volumes:
   nginx_cache:
   prometheus_data:
   loki_data:
+  tempo_data:
   grafana_data:

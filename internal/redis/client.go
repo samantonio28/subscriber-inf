@@ -54,3 +54,8 @@ func (c *Client) Ping(ctx context.Context) error {
 func (c *Client) Close() error {
 	return c.client.Close()
 }
+
+// SetNX резервирует ключ (идемпотентность консюмера событий: SETNX с TTL).
+func (c *Client) SetNX(ctx context.Context, key string, value any, expiration time.Duration) (bool, error) {
+	return c.client.SetNX(ctx, key, value, expiration).Result()
+}
