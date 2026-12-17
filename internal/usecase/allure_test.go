@@ -46,7 +46,7 @@ func TestAllureCreateSub(t *testing.T) {
 		pt.Require().NoError(err)
 
 		input := SubscriptionDTO{
-			UserId:      testutil.TestUUID(),
+			UserID:      testutil.TestUUID(),
 			ServiceName: "Netflix",
 			Price:       1000,
 			SubType:     "usual",
@@ -76,7 +76,7 @@ func TestAllureCreateSub(t *testing.T) {
 		pt.Require().NoError(err)
 
 		input := SubscriptionDTO{
-			UserId:      testutil.TestUUID(),
+			UserID:      testutil.TestUUID(),
 			ServiceName: "Netflix",
 			Price:       1000,
 			SubType:     "usual",
@@ -108,16 +108,16 @@ func TestAllureGetSub(t *testing.T) {
 		ctx := context.Background()
 		userID := testutil.TestUUID()
 		sub := domain.Subscription{
-			SubId: 7, UserID: userID, ServiceName: "Netflix", Price: 1000,
+			SubID: 7, UserID: userID, ServiceName: "Netflix", Price: 1000,
 			SubType: domain.SubTypeUsual, StartDate: time.Now(), EndDate: time.Now().AddDate(0, 1, 0), PlanID: 1,
 		}
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockSub.EXPECT().Sub(ctx, domain.SubID(7)).Return(sub, nil)
 
 		uc, _ := NewGetSubUC(mockSub, &testutil.NopLogger{})
-		dto, err := uc.SubById(ctx, 7)
+		dto, err := uc.SubByID(ctx, 7)
 		pt.Require().NoError(err)
-		pt.Assert().Equal(7, dto.SubId)
+		pt.Assert().Equal(7, dto.SubID)
 		pt.Assert().Equal("Netflix", dto.ServiceName)
 	})
 
@@ -137,9 +137,9 @@ func TestAllureGetSub(t *testing.T) {
 
 		subRepo, _ := service.NewSubRepo(fakePG)
 		uc, _ := NewGetSubUC(subRepo, &testutil.NopLogger{})
-		dto, err := uc.SubById(ctx, 7)
+		dto, err := uc.SubByID(ctx, 7)
 		pt.Require().NoError(err)
-		pt.Assert().Equal(7, dto.SubId)
+		pt.Assert().Equal(7, dto.SubID)
 		pt.Assert().Equal(1000, dto.Price)
 	})
 }
@@ -161,17 +161,17 @@ func TestAllureGetSubs(t *testing.T) {
 		ctx := context.Background()
 		userID := testutil.TestUUID()
 		sub := domain.Subscription{
-			SubId: 1, UserID: userID, ServiceName: "Netflix", Price: 500,
+			SubID: 1, UserID: userID, ServiceName: "Netflix", Price: 500,
 			SubType: domain.SubTypeUsual, StartDate: time.Now(), EndDate: time.Now().AddDate(0, 1, 0), PlanID: 1,
 		}
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockSub.EXPECT().UserSubs(ctx, userID).Return([]domain.Subscription{sub}, nil)
 
 		uc, _ := NewGetSubsUC(mockSub, &testutil.NopLogger{})
-		subs, err := uc.SubsByUserId(ctx, userID)
+		subs, err := uc.SubsByUserID(ctx, userID)
 		pt.Require().NoError(err)
 		pt.Assert().Equal(1, len(subs))
-		pt.Assert().Equal(1, subs[0].SubId)
+		pt.Assert().Equal(1, subs[0].SubID)
 	})
 
 	runner.Run(t, "GetSubs — Классический стиль", func(pt provider.T) {
@@ -191,7 +191,7 @@ func TestAllureGetSubs(t *testing.T) {
 
 		subRepo, _ := service.NewSubRepo(fakePG)
 		uc, _ := NewGetSubsUC(subRepo, &testutil.NopLogger{})
-		subs, err := uc.SubsByUserId(ctx, userID)
+		subs, err := uc.SubsByUserID(ctx, userID)
 		pt.Require().NoError(err)
 		pt.Assert().Equal(1, len(subs))
 		pt.Assert().Equal(500, subs[0].Price)
@@ -257,7 +257,7 @@ func TestAllureUpdateSub(t *testing.T) {
 		firstOfMonth := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 		end := firstOfMonth.AddDate(0, 1, 0)
 		existing := domain.Subscription{
-			SubId: 1, UserID: userID, ServiceName: "Netflix", Price: 1000,
+			SubID: 1, UserID: userID, ServiceName: "Netflix", Price: 1000,
 			SubType: domain.SubTypeUsual, StartDate: firstOfMonth, EndDate: end, PlanID: 1,
 		}
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
@@ -266,7 +266,7 @@ func TestAllureUpdateSub(t *testing.T) {
 
 		uc, _ := NewUpdateSubUC(mockSub, &testutil.NopLogger{})
 		input := SubscriptionDTO{
-			UserId: userID, ServiceName: "Netflix", Price: 1100, SubType: "usual",
+			UserID: userID, ServiceName: "Netflix", Price: 1100, SubType: "usual",
 			StartDate: firstOfMonth, EndDate: end, PlanID: 1,
 		}
 		err := uc.UpdateSub(ctx, 1, input)
@@ -291,7 +291,7 @@ func TestAllureUpdateSub(t *testing.T) {
 		subRepo, _ := service.NewSubRepo(fakePG)
 		uc, _ := NewUpdateSubUC(subRepo, &testutil.NopLogger{})
 		input := SubscriptionDTO{
-			UserId: userID, ServiceName: "Netflix", Price: 1100, SubType: "usual",
+			UserID: userID, ServiceName: "Netflix", Price: 1100, SubType: "usual",
 			StartDate: firstOfMonth, EndDate: end, PlanID: 1,
 		}
 		err := uc.UpdateSub(ctx, 1, input)
@@ -417,7 +417,7 @@ func TestAllureApplyPromocode(t *testing.T) {
 		ctx := context.Background()
 		now := time.Now()
 		sub := domain.Subscription{
-			SubId: 1, UserID: testutil.TestUUID(), ServiceName: "Netflix", Price: 1000,
+			SubID: 1, UserID: testutil.TestUUID(), ServiceName: "Netflix", Price: 1000,
 			SubType: domain.SubTypeUsual, StartDate: now.Add(time.Hour),
 			EndDate: now.Add(30 * 24 * time.Hour), PlanID: 1,
 		}
@@ -428,7 +428,7 @@ func TestAllureApplyPromocode(t *testing.T) {
 		}
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockPromo := mock.NewMockPromocodeRepository(ctrl)
-		mockSub.EXPECT().Sub(ctx, sub.SubId).Return(sub, nil)
+		mockSub.EXPECT().Sub(ctx, sub.SubID).Return(sub, nil)
 		mockPromo.EXPECT().GetByCode(ctx, promo.Value).Return(promo, nil)
 		mockSub.EXPECT().UpdateSub(ctx, gomock.Any()).DoAndReturn(
 			func(_ context.Context, s domain.Subscription) error {
@@ -440,7 +440,7 @@ func TestAllureApplyPromocode(t *testing.T) {
 		mockPromo.EXPECT().IncrementUses(ctx, promo.PromocodeID).Return(nil)
 
 		uc, _ := NewApplyPromocodeUC(mockSub, mockPromo, &testutil.NopLogger{})
-		out, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubId), PromocodeValue: promo.Value})
+		out, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubID), PromocodeValue: promo.Value})
 		pt.Require().NoError(err)
 		pt.Assert().Equal(20, out.DiscountApplied)
 		pt.Assert().Equal(800, out.NewPrice)
@@ -561,7 +561,7 @@ func TestAllureTotalCosts(t *testing.T) {
 		jan1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		mar1 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 		subs := []domain.Subscription{{
-			SubId: 1, UserID: userID, ServiceName: "Netflix", Price: 100,
+			SubID: 1, UserID: userID, ServiceName: "Netflix", Price: 100,
 			SubType: domain.SubTypeUsual, StartDate: jan1, EndDate: jan1.AddDate(0, 1, 0), PlanID: 1,
 		}}
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)

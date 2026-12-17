@@ -289,6 +289,10 @@ func (f *FakePgPool) Tx() *StubTx { return f.tx }
 
 // assignValue присваивает значение value в dest (указатель). Поддерживаются
 // примитивы, time.Time, uuid.UUID, pgtype-типы и именованные int-типы.
+// assignValue присваивает значение value в dest (указатель). Поддерживаются
+// примитивы, time.Time, uuid.UUID, pgtype-типы и именованные типы.
+// Разбита на специализированные хелперы, чтобы держать цикломатическую
+// сложность каждого в пределах 10 (ЛР №7).
 func assignValue(value any, dest any) error {
 	if value == nil {
 		// nil в dest-указатель не пишем — оставляем нулевое значение.
@@ -298,105 +302,151 @@ func assignValue(value any, dest any) error {
 	if dv.Kind() != reflect.Ptr || dv.IsNil() {
 		return errors.New("destination must be a non-nil pointer")
 	}
-	ev := dv.Elem()
+	// Хелпер возвращает (handled=true), если dest его типа: тогда err — итог.
+	for _, assign := range []func(any, any) (bool, error){
+		assignNumerics,
+		assignPrimitives,
+		assignTemporal,
+		assignNullablePtr,
+		assignPgTypes,
+		assignNamedTypes,
+	} {
+		if handled, err := assign(value, dest); handled {
+			return err
+		}
+	}
+	return fmt.Errorf("unsupported destination type %T", dest)
+}
 
+// assignNumerics присваивает значения в указатели на целочисленные примитивы.
+func assignNumerics(value any, dest any) (bool, error) {
 	switch d := dest.(type) {
 	case *int:
 		*d = asInt(value)
-		return nil
 	case *int32:
 		*d = int32(asInt(value))
-		return nil
 	case *int64:
 		*d = int64(asInt(value))
-		return nil
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+// assignPrimitives присваивает значения в указатели на примитивы.
+func assignPrimitives(value any, dest any) (bool, error) {
+	if handled, err := assignNumerics(value, dest); handled {
+		return handled, err
+	}
+	switch d := dest.(type) {
 	case *string:
 		s, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("cannot assign %T to *string", value)
+			return true, fmt.Errorf("cannot assign %T to *string", value)
 		}
 		*d = s
-		return nil
 	case *bool:
 		b, ok := value.(bool)
 		if !ok {
-			return fmt.Errorf("cannot assign %T to *bool", value)
+			return true, fmt.Errorf("cannot assign %T to *bool", value)
 		}
 		*d = b
-		return nil
 	case *float64:
 		fl, ok := value.(float64)
 		if !ok {
-			return fmt.Errorf("cannot assign %T to *float64", value)
+			return true, fmt.Errorf("cannot assign %T to *float64", value)
 		}
 		*d = fl
-		return nil
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+// assignTemporal присваивает значения в *time.Time и *uuid.UUID.
+func assignTemporal(value any, dest any) (bool, error) {
+	switch d := dest.(type) {
 	case *time.Time:
 		tm, ok := value.(time.Time)
 		if !ok {
-			return fmt.Errorf("cannot assign %T to *time.Time", value)
+			return true, fmt.Errorf("cannot assign %T to *time.Time", value)
 		}
 		*d = tm
-		return nil
 	case *uuid.UUID:
 		id, ok := value.(uuid.UUID)
 		if !ok {
-			return fmt.Errorf("cannot assign %T to *uuid.UUID", value)
+			return true, fmt.Errorf("cannot assign %T to *uuid.UUID", value)
 		}
 		*d = id
-		return nil
-	case **string:
-		if value == nil {
-			*d = nil
-			return nil
-		}
-		s, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("cannot assign %T to **string", value)
-		}
-		*d = &s
-		return nil
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+// assignNullablePtr присваивает значение в **string (nullable-колонка).
+func assignNullablePtr(value any, dest any) (bool, error) {
+	d, ok := dest.(**string)
+	if !ok {
+		return false, nil
+	}
+	if value == nil {
+		*d = nil
+		return true, nil
+	}
+	s, ok := value.(string)
+	if !ok {
+		return true, fmt.Errorf("cannot assign %T to **string", value)
+	}
+	*d = &s
+	return true, nil
+}
+
+// assignPgTypes присваивает значения в pgtype-дестинации.
+func assignPgTypes(value any, dest any) (bool, error) {
+	switch d := dest.(type) {
 	case *pgtype.Date:
 		tm, ok := value.(time.Time)
 		if !ok {
-			return fmt.Errorf("cannot assign %T to *pgtype.Date", value)
+			return true, fmt.Errorf("cannot assign %T to *pgtype.Date", value)
 		}
 		d.Time = tm
 		d.Valid = true
-		return nil
 	case *pgtype.Int4:
 		d.Int32 = int32(asInt(value))
 		d.Valid = true
-		return nil
 	case *pgtype.Timestamp:
 		tm, ok := value.(time.Time)
 		if !ok {
-			return fmt.Errorf("cannot assign %T to *pgtype.Timestamp", value)
+			return true, fmt.Errorf("cannot assign %T to *pgtype.Timestamp", value)
 		}
 		d.Time = tm
 		d.Valid = true
-		return nil
+	default:
+		return false, nil
 	}
+	return true, nil
+}
 
-	// Именованные целочисленные типы (domain.SubID, domain.PlanID и т.п.).
-	if ev.Kind() == reflect.Int || ev.Kind() == reflect.Int32 || ev.Kind() == reflect.Int64 {
+// assignNamedTypes присваивает значения в именованные типы на базе
+// int/uint/string (domain.SubID, domain.Role и т.п.).
+func assignNamedTypes(value any, dest any) (bool, error) {
+	ev := reflect.ValueOf(dest).Elem()
+	switch ev.Kind() {
+	case reflect.Int, reflect.Int32, reflect.Int64:
 		ev.SetInt(int64(asInt(value)))
-		return nil
-	}
-	if ev.Kind() == reflect.Uint || ev.Kind() == reflect.Uint32 || ev.Kind() == reflect.Uint64 {
+	case reflect.Uint, reflect.Uint32, reflect.Uint64:
 		ev.SetUint(uint64(asInt(value)))
-		return nil
-	}
-	// Именованные строковые типы (domain.Role и т.п.).
-	if ev.Kind() == reflect.String {
+	case reflect.String:
 		s, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("cannot assign %T to string-based type %T", value, dest)
+			return true, fmt.Errorf("cannot assign %T to string-based type %T", value, dest)
 		}
 		ev.SetString(s)
-		return nil
+	default:
+		return false, nil
 	}
-	return fmt.Errorf("unsupported destination type %T", dest)
+	return true, nil
 }
 
 func asInt(v any) int {

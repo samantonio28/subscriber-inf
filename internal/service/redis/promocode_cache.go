@@ -1,10 +1,10 @@
+// Package redis — Redis-кэши и outbox-мейлер для доменных сущностей.
 package redis
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/samantonio28/subscriber-inf/internal/domain"
@@ -69,6 +69,3 @@ func promocodeCacheKey(promoID string) string {
 }
 
 // Helper to convert PromocodeID to string
-func promocodeIDToString(promoID domain.PromocodeID) string {
-	return strconv.Itoa(int(promoID))
-}

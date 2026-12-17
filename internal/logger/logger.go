@@ -1,3 +1,5 @@
+// Package logger — обёртка над logrus: JSON-формат, уровни,
+// режимы default/extended (ЛР №6).
 package logger
 
 import (

@@ -1,3 +1,5 @@
+// Package delivery — HTTP-слой: хендлеры, middleware и сборка приложения
+// (соединения, хендлеры, HTTP-сервер и graceful shutdown).
 package delivery
 
 import (
@@ -35,7 +37,7 @@ func App() {
 	if err != nil {
 		log.Fatal("Failed to connect to Redis:", err)
 	}
-	defer redisClient.Close()
+	defer func() { _ = redisClient.Close() }()
 	log.Println("Successfully connected to Redis!")
 
 	poolConfig, err := cfg.Postgres.ToPgxPoolConfig()
@@ -53,7 +55,7 @@ func App() {
 
 	lg, err := logger.NewLogrusLoggerMode("logs/access.log", logger.ExtendedMode())
 	if err != nil {
-		fmt.Printf("Failed to initialize logger: %v\n", err)
+		_, _ = fmt.Printf("Failed to initialize logger: %v\n", err)
 		return
 	}
 
@@ -81,6 +83,6 @@ func App() {
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	}
-	fmt.Println("starting server at :8080")
-	fmt.Println(fmt.Errorf("server ended with error: %v", server.ListenAndServe()))
+	_, _ = fmt.Println("starting server at :8080")
+	_, _ = fmt.Println(fmt.Errorf("server ended with error: %v", server.ListenAndServe()))
 }

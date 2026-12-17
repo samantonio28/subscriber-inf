@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"go.uber.org/mock/gomock"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNewDeleteSubUC(t *testing.T) {
@@ -66,16 +66,16 @@ func TestDeleteSubUC_DeleteSub(t *testing.T) {
 	}
 
 	t.Run("successful deletion", func(t *testing.T) {
-	subID := 123
+		subID := 123
 
-	mockRepo.EXPECT().DeleteSub(gomock.Any(), domain.SubID(subID)).Return(nil)
-	// Info call is already covered by AnyTimes() expectation
+		mockRepo.EXPECT().DeleteSub(gomock.Any(), domain.SubID(subID)).Return(nil)
+		// Info call is already covered by AnyTimes() expectation
 
-	err := uc.DeleteSub(context.Background(), subID)
-	if err != nil {
-		t.Errorf("expected no error, got %v", err)
-	}
-})
+		err := uc.DeleteSub(context.Background(), subID)
+		if err != nil {
+			t.Errorf("expected no error, got %v", err)
+		}
+	})
 
 	t.Run("repository error", func(t *testing.T) {
 		subID := 456

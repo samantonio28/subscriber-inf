@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/mock/gomock"
 	"github.com/google/uuid"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNewTotalCostsUC(t *testing.T) {
@@ -78,9 +78,9 @@ func TestTotalCostsUC_TotalCosts(t *testing.T) {
 		expectedSum := 5000
 		// Create dummy subscriptions
 		expectedSubs := []domain.Subscription{
-			{SubId: 1, UserID: input.UserID, ServiceName: "Netflix", Price: 2000, SubType: domain.SubTypeUsual, StartDate: input.StartDate, EndDate: input.EndDate},
-			{SubId: 2, UserID: input.UserID, ServiceName: "Netflix", Price: 2000, SubType: domain.SubTypeUsual, StartDate: input.StartDate, EndDate: input.EndDate},
-			{SubId: 3, UserID: input.UserID, ServiceName: "Netflix", Price: 1000, SubType: domain.SubTypeUsual, StartDate: input.StartDate, EndDate: input.EndDate},
+			{SubID: 1, UserID: input.UserID, ServiceName: "Netflix", Price: 2000, SubType: domain.SubTypeUsual, StartDate: input.StartDate, EndDate: input.EndDate},
+			{SubID: 2, UserID: input.UserID, ServiceName: "Netflix", Price: 2000, SubType: domain.SubTypeUsual, StartDate: input.StartDate, EndDate: input.EndDate},
+			{SubID: 3, UserID: input.UserID, ServiceName: "Netflix", Price: 1000, SubType: domain.SubTypeUsual, StartDate: input.StartDate, EndDate: input.EndDate},
 		}
 
 		mockRepo.EXPECT().SubsTotalCosts(gomock.Any(), gomock.Any()).Return(expectedSum, expectedSubs, nil)
@@ -106,16 +106,15 @@ func TestTotalCostsUC_TotalCosts(t *testing.T) {
 			SubType:     "invalid",
 		}
 
-
-		sum, subIds, err := uc.TotalCosts(context.Background(), input)
+		sum, subIDs, err := uc.TotalCosts(context.Background(), input)
 		if err == nil {
 			t.Error("expected error for invalid SubType")
 		}
 		if sum != 0 {
 			t.Errorf("expected sum 0, got %d", sum)
 		}
-		if subIds != nil {
-			t.Errorf("expected nil subIds, got %v", subIds)
+		if subIDs != nil {
+			t.Errorf("expected nil subIDs, got %v", subIDs)
 		}
 	})
 

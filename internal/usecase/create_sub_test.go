@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/mock/gomock"
 	"github.com/google/uuid"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNewCreateSubUC(t *testing.T) {
@@ -75,7 +75,7 @@ func TestCreateSubUC_NewSub(t *testing.T) {
 
 	t.Run("successful subscription creation", func(t *testing.T) {
 		input := SubscriptionDTO{
-			UserId:      validUserID,
+			UserID:      validUserID,
 			ServiceName: "Netflix",
 			Price:       1000,
 			SubType:     "usual",
@@ -110,7 +110,7 @@ func TestCreateSubUC_NewSub(t *testing.T) {
 
 	t.Run("successful subscription creation with nil user ID generates new UUID", func(t *testing.T) {
 		input := SubscriptionDTO{
-			UserId:      uuid.Nil,
+			UserID:      uuid.Nil,
 			ServiceName: "Spotify",
 			Price:       500,
 			SubType:     "usual",
@@ -141,7 +141,7 @@ func TestCreateSubUC_NewSub(t *testing.T) {
 	t.Run("invalid DTO leads to error", func(t *testing.T) {
 		// Invalid SubType that will cause domain.NewSubscription to error
 		input := SubscriptionDTO{
-			UserId:      validUserID,
+			UserID:      validUserID,
 			ServiceName: "Netflix",
 			Price:       1000,
 			SubType:     "invalid_type", // not a valid SubType enum
@@ -165,7 +165,7 @@ func TestCreateSubUC_NewSub(t *testing.T) {
 
 	t.Run("repository store error", func(t *testing.T) {
 		input := SubscriptionDTO{
-			UserId:      validUserID,
+			UserID:      validUserID,
 			ServiceName: "Netflix",
 			Price:       1000,
 			SubType:     "usual",

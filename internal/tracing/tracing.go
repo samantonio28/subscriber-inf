@@ -22,8 +22,8 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
@@ -71,7 +71,7 @@ func Setup(ctx context.Context, enabled bool) (func(context.Context) error, erro
 		noopProvider := noop.NewTracerProvider()
 		otel.SetTracerProvider(noopProvider)
 		otel.SetTextMapPropagator(propagation.TraceContext{})
-		fmt.Println("tracing: disabled (no-op tracer provider)")
+		_, _ = fmt.Println("tracing: disabled (no-op tracer provider)")
 		return func(context.Context) error { return nil }, nil
 	}
 
@@ -99,7 +99,7 @@ func Setup(ctx context.Context, enabled bool) (func(context.Context) error, erro
 	)
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
-	fmt.Println("tracing: enabled, OTLP exporter ->", Endpoint())
+	_, _ = fmt.Println("tracing: enabled, OTLP exporter ->", Endpoint())
 
 	shutdown := func(sctx context.Context) error {
 		return tp.Shutdown(sctx)

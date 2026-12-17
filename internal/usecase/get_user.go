@@ -23,7 +23,7 @@ func NewGetUserUC(userR domain.UserRepository, logger logger.Logger) (*GetUserUC
 	return &GetUserUC{userR: userR, logger: logger}, nil
 }
 
-func (u *GetUserUC) UserById(ctx context.Context, userID uuid.UUID) (GetUserDTO, error) {
+func (u *GetUserUC) UserByID(ctx context.Context, userID uuid.UUID) (GetUserDTO, error) {
 	u.logger.Info("getting user by id", userID)
 	user, err := u.userR.GetUser(ctx, userID)
 	if err != nil {

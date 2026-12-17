@@ -22,13 +22,13 @@ func NewGetSubUC(subR domain.SubscriptionRepository, logger logger.Logger) (*Get
 	return &GetSubUC{subR: subR, logger: logger}, nil
 }
 
-func (u *GetSubUC) SubById(ctx context.Context, subId int) (SubscriptionDTO, error) {
-	u.logger.Info("getting subscription by id", "subscription_id", subId, "source", "database")
-	sub, err := u.subR.Sub(ctx, domain.SubID(subId))
+func (u *GetSubUC) SubByID(ctx context.Context, subID int) (SubscriptionDTO, error) {
+	u.logger.Info("getting subscription by id", "subscription_id", subID, "source", "database")
+	sub, err := u.subR.Sub(ctx, domain.SubID(subID))
 	if err != nil {
-		u.logger.Error("error getting subscription by id", "subscription_id", subId, "error", err, "source", "database")
+		u.logger.Error("error getting subscription by id", "subscription_id", subID, "error", err, "source", "database")
 		return SubscriptionDTO{}, err
 	}
-	u.logger.Info("subscription retrieved successfully", "subscription_id", subId, "user_id", sub.UserID, "service", sub.ServiceName, "source", "database")
+	u.logger.Info("subscription retrieved successfully", "subscription_id", subID, "user_id", sub.UserID, "service", sub.ServiceName, "source", "database")
 	return SubToDTO(sub), nil
 }

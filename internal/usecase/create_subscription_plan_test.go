@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"go.uber.org/mock/gomock"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
 	"github.com/samantonio28/subscriber-inf/internal/testutil"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNewCreateSubscriptionPlanUC(t *testing.T) {

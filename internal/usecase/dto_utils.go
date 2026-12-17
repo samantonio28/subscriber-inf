@@ -9,8 +9,8 @@ import (
 )
 
 type SubscriptionDTO struct {
-	SubId       int       `json:"sub_id"`
-	UserId      uuid.UUID `json:"user_id"`
+	SubID       int       `json:"sub_id"`
+	UserID      uuid.UUID `json:"user_id"`
 	ServiceName string    `json:"service_name"`
 	Price       int       `json:"price"`
 	SubType     string    `json:"sub_type"`
@@ -30,8 +30,8 @@ type SubsFilterDTO struct {
 
 func SubToDTO(sub domain.Subscription) SubscriptionDTO {
 	return SubscriptionDTO{
-		SubId:       int(sub.SubId),
-		UserId:      sub.UserID,
+		SubID:       int(sub.SubID),
+		UserID:      sub.UserID,
 		ServiceName: sub.ServiceName,
 		Price:       sub.Price,
 		SubType:     sub.SubType.String(),
@@ -44,8 +44,8 @@ func SubToDTO(sub domain.Subscription) SubscriptionDTO {
 
 func DTOToSub(dto SubscriptionDTO) (domain.Subscription, error) {
 	sub, err := domain.NewSubscription(
-		domain.SubID(dto.SubId),
-		dto.UserId,
+		domain.SubID(dto.SubID),
+		dto.UserID,
 		dto.ServiceName,
 		dto.Price,
 		dto.SubType,

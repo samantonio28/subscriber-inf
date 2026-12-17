@@ -1,0 +1,57 @@
+# ЛР №7: статический анализ
+# - линтеры code style (стандартный набор Go + revive)
+# - цикломатическая сложность: максимум 10 (cyclop), тесты и утилиты исключены
+# - сгенерированный код (*.gen.go, generated/) исключён полностью
+version: "2"
+
+linters:
+  # default: standard = errcheck, govet, ineffassign, staticcheck, unused
+  default: standard
+  enable:
+    - cyclop   # цикломатическая сложность (гейт: max 10)
+    - revive   # стилистические правила сообщества Go
+  settings:
+    cyclop:
+      max-complexity: 10
+    # Гейт код-стайла: содержательные правила. Правила exported/package-comments
+    # (обязательные doc-комментарии на каждый экспортируемый символ) отключены —
+    # это распространённая практика в Go-проектах, гейт на них не завязывают.
+    revive:
+      rules:
+        - name: indent-error-flow
+        - name: error-strings
+        - name: var-naming
+        - name: context-as-argument
+        - name: unhandled-error
+        - name: package-comments
+  exclusions:
+    generated: lax
+    rules:
+      # в тестах сложность и errcheck не гейтятся (стандартная практика)
+      - path: _test\.go
+        linters:
+          - cyclop
+          - errcheck
+      # dev-утилиты (генератор данных, конвертер отчётов) — вне гейта сложности
+      - path: ^(scripts|tools)/
+        linters:
+          - cyclop
+      # имена методов-хендлеров продиктованы сгенерированным api.ServerInterface
+      # (operationId из OpenAPI: GetSubscriptionsId и т.п.) — переименовать нельзя
+      - path: internal/delivery/server\.go
+        linters:
+          - revive
+        text: "var-naming:"
+      # имя пакета utils устоялось по всему репо; выносится за рамки ЛР №7
+      - path: pkg/utils/
+        linters:
+          - revive
+        text: "meaningless package names"
+    paths:
+      - \.gen\.go$
+      - ^generated/
+      - pkg/clients/api/openapi_client_gen\.go
+
+formatters:
+  enable:
+    - gofmt

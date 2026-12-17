@@ -107,7 +107,7 @@ func TestSubRepoIntegration(t *testing.T) {
 
 			t.WithNewStep("Обновление подписки (цена 399, тип promocode)", func(s provider.StepCtx) {
 				err := repo.UpdateSub(ctx, domain.Subscription{
-					SubId: id, UserID: user, Price: 399, SubType: domain.SubTypePromocode,
+					SubID: id, UserID: user, Price: 399, SubType: domain.SubTypePromocode,
 					StartDate: start, EndDate: end, PlanID: plan,
 				})
 				s.Require().NoError(err, "UpdateSub не должен вернуть ошибку")

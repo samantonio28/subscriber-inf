@@ -23,17 +23,17 @@ func NewGetSubsUC(subR domain.SubscriptionRepository, logger logger.Logger) (*Ge
 	return &GetSubsUC{subR: subR, logger: logger}, nil
 }
 
-func (u *GetSubsUC) SubsByUserId(ctx context.Context, userId uuid.UUID) ([]SubscriptionDTO, error) {
-	u.logger.Info("getting subscriptions by user id", "user_id", userId)
-	subs, err := u.subR.UserSubs(ctx, userId)
+func (u *GetSubsUC) SubsByUserID(ctx context.Context, userID uuid.UUID) ([]SubscriptionDTO, error) {
+	u.logger.Info("getting subscriptions by user id", "user_id", userID)
+	subs, err := u.subR.UserSubs(ctx, userID)
 	if err != nil {
-		u.logger.Error("error getting subscriptions by user id", "user_id", userId, "error", err)
+		u.logger.Error("error getting subscriptions by user id", "user_id", userID, "error", err)
 		return nil, err
 	}
 	dto := make([]SubscriptionDTO, 0, len(subs))
 	for _, s := range subs {
 		dto = append(dto, SubToDTO(s))
 	}
-	u.logger.Info("got subscriptions by user id", "user_id", userId, "count", len(dto))
+	u.logger.Info("got subscriptions by user id", "user_id", userID, "count", len(dto))
 	return dto, nil
 }

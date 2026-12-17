@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/mock/gomock"
 	"github.com/google/uuid"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNewUpdateSubUC(t *testing.T) {
@@ -68,7 +68,7 @@ func TestUpdateSubUC_UpdateSub(t *testing.T) {
 		subID := 123
 		userID := uuid.New()
 		existingSub := domain.Subscription{
-			SubId:       domain.SubID(subID),
+			SubID:       domain.SubID(subID),
 			UserID:      userID,
 			ServiceName: "Old Service",
 			Price:       1000,
@@ -78,7 +78,7 @@ func TestUpdateSubUC_UpdateSub(t *testing.T) {
 			PlanID:      1,
 		}
 		inputDTO := SubscriptionDTO{
-			UserId:      userID,
+			UserID:      userID,
 			ServiceName: "New Service",
 			Price:       1500,
 			SubType:     "usual",
@@ -115,7 +115,7 @@ func TestUpdateSubUC_UpdateSub(t *testing.T) {
 		subID := 123
 		userID := uuid.New()
 		existingSub := domain.Subscription{
-			SubId:       domain.SubID(subID),
+			SubID:       domain.SubID(subID),
 			UserID:      userID,
 			ServiceName: "Old Service",
 			Price:       1000,
@@ -125,7 +125,7 @@ func TestUpdateSubUC_UpdateSub(t *testing.T) {
 		}
 		// Invalid SubType
 		inputDTO := SubscriptionDTO{
-			UserId:      userID,
+			UserID:      userID,
 			ServiceName: "New Service",
 			Price:       1500,
 			SubType:     "invalid",
@@ -146,7 +146,7 @@ func TestUpdateSubUC_UpdateSub(t *testing.T) {
 		subID := 123
 		userID := uuid.New()
 		existingSub := domain.Subscription{
-			SubId:       domain.SubID(subID),
+			SubID:       domain.SubID(subID),
 			UserID:      userID,
 			ServiceName: "Old Service",
 			Price:       1000,
@@ -156,7 +156,7 @@ func TestUpdateSubUC_UpdateSub(t *testing.T) {
 			PlanID:      1,
 		}
 		inputDTO := SubscriptionDTO{
-			UserId:      userID,
+			UserID:      userID,
 			ServiceName: "New Service",
 			Price:       1500,
 			SubType:     "usual",

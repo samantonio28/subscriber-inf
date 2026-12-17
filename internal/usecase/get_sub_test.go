@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/mock/gomock"
 	"github.com/google/uuid"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
 	"github.com/samantonio28/subscriber-inf/internal/testutil"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNewGetSubUC(t *testing.T) {
@@ -67,7 +67,7 @@ func TestGetSubUC_SubById(t *testing.T) {
 	t.Run("successful retrieval", func(t *testing.T) {
 		subID := 42
 		expectedSub := domain.Subscription{
-			SubId:       domain.SubID(subID),
+			SubID:       domain.SubID(subID),
 			UserID:      validUserID,
 			ServiceName: "Netflix",
 			Price:       1000,
@@ -79,7 +79,7 @@ func TestGetSubUC_SubById(t *testing.T) {
 
 		mockSubRepo.EXPECT().Sub(gomock.Any(), domain.SubID(subID)).Return(expectedSub, nil)
 
-		dto, err := uc.SubById(context.Background(), subID)
+		dto, err := uc.SubByID(context.Background(), subID)
 		if err != nil {
 			t.Errorf("expected no error, got %v", err)
 		}
@@ -94,7 +94,7 @@ func TestGetSubUC_SubById(t *testing.T) {
 
 		mockSubRepo.EXPECT().Sub(gomock.Any(), domain.SubID(subID)).Return(domain.Subscription{}, expectedErr)
 
-		dto, err := uc.SubById(context.Background(), subID)
+		dto, err := uc.SubByID(context.Background(), subID)
 		if err != expectedErr {
 			t.Errorf("expected error %v, got %v", expectedErr, err)
 		}

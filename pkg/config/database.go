@@ -1,10 +1,9 @@
+// Package config — загрузка конфигурации подключений (PostgreSQL и др.).
 package config
 
 import (
 	"database/sql"
 	"fmt"
-	"path/filepath"
-
 	// _ "github.com/mattn/go-sqlite3"
 )
 
@@ -16,7 +15,7 @@ const (
 )
 
 type DatabaseConfig struct {
-	Type     DatabaseType   `yaml:"type"`
+	Type     DatabaseType    `yaml:"type"`
 	Postgres *PostgresConfig `yaml:"postgres,omitempty"`
 	SQLite   *SQLiteConfig   `yaml:"sqlite,omitempty"`
 }
@@ -57,11 +56,7 @@ func (c *DatabaseConfig) openSQLite() (*sql.DB, error) {
 		return nil, fmt.Errorf("sqlite config is missing")
 	}
 	path := c.SQLite.Path
-	// Ensure directory exists
-	dir := filepath.Dir(path)
-	if dir != "." && dir != "" {
-		// TODO: create directory if needed
-	}
+	// TODO: create directory if needed (пустая ветка удалена — ЛР №7, SA9003)
 	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		return nil, err

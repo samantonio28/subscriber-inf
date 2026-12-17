@@ -1,3 +1,4 @@
+// Корневой пакет: go:generate-директивы кодогенерации из OpenAPI-спеки.
 package main
 
 //go:generate go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen -config configs/backend.yaml doc.yaml

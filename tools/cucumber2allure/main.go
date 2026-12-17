@@ -204,17 +204,17 @@ func main() {
 
 	data, err := os.ReadFile(*in)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cucumber2allure: read %s: %v\n", *in, err)
+		_, _ = fmt.Fprintf(os.Stderr, "cucumber2allure: read %s: %v\n", *in, err)
 		os.Exit(1)
 	}
 	var features []cucumberFeature
 	if err := json.Unmarshal(data, &features); err != nil {
-		fmt.Fprintf(os.Stderr, "cucumber2allure: parse %s: %v\n", *in, err)
+		_, _ = fmt.Fprintf(os.Stderr, "cucumber2allure: parse %s: %v\n", *in, err)
 		os.Exit(1)
 	}
 
 	if err := os.MkdirAll(*out, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "cucumber2allure: mkdir %s: %v\n", *out, err)
+		_, _ = fmt.Fprintf(os.Stderr, "cucumber2allure: mkdir %s: %v\n", *out, err)
 		os.Exit(1)
 	}
 
@@ -223,14 +223,14 @@ func main() {
 		path := filepath.Join(*out, r.UUID+"-result.json")
 		data, err := json.MarshalIndent(r, "", "  ")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "cucumber2allure: marshal result: %v\n", err)
+			_, _ = fmt.Fprintf(os.Stderr, "cucumber2allure: marshal result: %v\n", err)
 			os.Exit(1)
 		}
 		if err := os.WriteFile(path, data, 0o644); err != nil {
-			fmt.Fprintf(os.Stderr, "cucumber2allure: write %s: %v\n", path, err)
+			_, _ = fmt.Fprintf(os.Stderr, "cucumber2allure: write %s: %v\n", path, err)
 			os.Exit(1)
 		}
-		fmt.Printf("cucumber2allure: %s [%s] -> %s\n", r.FullName, r.Status, filepath.Base(path))
+		_, _ = fmt.Printf("cucumber2allure: %s [%s] -> %s\n", r.FullName, r.Status, filepath.Base(path))
 	}
-	fmt.Printf("cucumber2allure: %d сценариев конвертировано в %s\n", len(results), *out)
+	_, _ = fmt.Printf("cucumber2allure: %d сценариев конвертировано в %s\n", len(results), *out)
 }

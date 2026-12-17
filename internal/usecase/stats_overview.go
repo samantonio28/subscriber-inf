@@ -73,32 +73,17 @@ func (uc *StatsOverviewUC) GetOverview(ctx context.Context) (*StatsOverviewOutpu
 		return nil, err
 	}
 
-	// 3. Calculate promocode stats
+	// 3. Calculate promocode stats (агрегации вынесены в хелперы — ЛР №7)
 	totalPromocodes := len(promocodes)
-	activePromocodes := 0
-	for _, pc := range promocodes {
-		if pc.Status == domain.PromocodeStatusActive && pc.ExpiresAt.After(time.Now()) {
-			activePromocodes++
-		}
-	}
+	activePromocodes := countActivePromocodes(promocodes)
 
 	// 4. Calculate subscription stats from stats
 	totalSubscriptions := stats.TotalSubs
-	activeSubscriptions := 0
 	totalRevenue := stats.TotalRevenue
-	for _, ss := range stats.ServiceStats {
-		activeSubscriptions += ss.ActiveSubs
-	}
+	activeSubscriptions := sumActiveSubscriptions(stats.ServiceStats)
 
 	// 5. Determine most popular service (by subscription count)
-	mostPopularService := ""
-	maxSubs := 0
-	for _, ts := range stats.TopServices {
-		if ts.SubCount > maxSubs {
-			maxSubs = ts.SubCount
-			mostPopularService = ts.ServiceName
-		}
-	}
+	mostPopularService := mostPopularService(stats.TopServices)
 
 	// 6. Calculate average subscription price
 	avgSubscriptionPrice := 0.0
@@ -107,21 +92,7 @@ func (uc *StatsOverviewUC) GetOverview(ctx context.Context) (*StatsOverviewOutpu
 	}
 
 	// 7. Convert service stats to our format
-	serviceStats := make([]ServiceStats, 0, len(stats.ServiceStats))
-	for _, ss := range stats.ServiceStats {
-		avgCost := 0.0
-		if ss.TotalSubs > 0 {
-			avgCost = float64(ss.TotalRevenue) / float64(ss.TotalSubs)
-		}
-		serviceStats = append(serviceStats, ServiceStats{
-			ServiceName:         ss.ServiceName,
-			TotalSubscriptions:  ss.TotalSubs,
-			TotalRevenue:        ss.TotalRevenue,
-			AvgSubscriptionCost: avgCost,
-			ExecutionTime:       stats.ExecutionTime.String(),
-			Source:              stats.Source,
-		})
-	}
+	serviceStats := toServiceStats(stats)
 
 	output := &StatsOverviewOutput{
 		TotalSubscriptions:   totalSubscriptions,
@@ -141,10 +112,10 @@ type ReferralOverviewOutput struct {
 }
 
 type ReferralStatItem struct {
-	ReferrerID                 string  `json:"referrer_id"`
-	ReferrerName               string  `json:"referrer_name"`
-	ReferredCount              int     `json:"referred_count"`
-	ConvertedToPurchase        int     `json:"converted_to_purchase"`
+	ReferrerID                  string  `json:"referrer_id"`
+	ReferrerName                string  `json:"referrer_name"`
+	ReferredCount               int     `json:"referred_count"`
+	ConvertedToPurchase         int     `json:"converted_to_purchase"`
 	AvgSubscriptionsPerReferred float64 `json:"avg_subscriptions_per_referred"`
 }
 
@@ -160,10 +131,10 @@ func (uc *StatsOverviewUC) GetReferralOverview(ctx context.Context) (*ReferralOv
 	items := make([]ReferralStatItem, 0, len(referralStats))
 	for _, rs := range referralStats {
 		items = append(items, ReferralStatItem{
-			ReferrerID:                 rs.ReferrerID.String(),
-			ReferrerName:               rs.ReferrerName,
-			ReferredCount:              rs.ReferredCount,
-			ConvertedToPurchase:        rs.ConvertedToPurchase,
+			ReferrerID:                  rs.ReferrerID.String(),
+			ReferrerName:                rs.ReferrerName,
+			ReferredCount:               rs.ReferredCount,
+			ConvertedToPurchase:         rs.ConvertedToPurchase,
 			AvgSubscriptionsPerReferred: rs.AvgSubscriptionsPerReferred,
 		})
 	}
@@ -171,4 +142,57 @@ func (uc *StatsOverviewUC) GetReferralOverview(ctx context.Context) (*ReferralOv
 	return &ReferralOverviewOutput{
 		ReferralStatsItems: items,
 	}, nil
+}
+
+// countActivePromocodes считает активные и не истёкшие промокоды (ЛР №7).
+func countActivePromocodes(promocodes []domain.Promocode) int {
+	active := 0
+	for _, pc := range promocodes {
+		if pc.Status == domain.PromocodeStatusActive && pc.ExpiresAt.After(time.Now()) {
+			active++
+		}
+	}
+	return active
+}
+
+// sumActiveSubscriptions суммирует активные подписки по сервисам (ЛР №7).
+func sumActiveSubscriptions(serviceStats []domain.ServiceStats) int {
+	total := 0
+	for _, ss := range serviceStats {
+		total += ss.ActiveSubs
+	}
+	return total
+}
+
+// mostPopularService возвращает имя сервиса с наибольшим числом подписок (ЛР №7).
+func mostPopularService(topServices []domain.TopService) string {
+	name := ""
+	maxSubs := 0
+	for _, ts := range topServices {
+		if ts.SubCount > maxSubs {
+			maxSubs = ts.SubCount
+			name = ts.ServiceName
+		}
+	}
+	return name
+}
+
+// toServiceStats преобразует статистику сервиса в выходной DTO (ЛР №7).
+func toServiceStats(stats *domain.StatsResponse) []ServiceStats {
+	serviceStats := make([]ServiceStats, 0, len(stats.ServiceStats))
+	for _, ss := range stats.ServiceStats {
+		avgCost := 0.0
+		if ss.TotalSubs > 0 {
+			avgCost = float64(ss.TotalRevenue) / float64(ss.TotalSubs)
+		}
+		serviceStats = append(serviceStats, ServiceStats{
+			ServiceName:         ss.ServiceName,
+			TotalSubscriptions:  ss.TotalSubs,
+			TotalRevenue:        ss.TotalRevenue,
+			AvgSubscriptionCost: avgCost,
+			ExecutionTime:       stats.ExecutionTime.String(),
+			Source:              stats.Source,
+		})
+	}
+	return serviceStats
 }

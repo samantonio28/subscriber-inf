@@ -1,3 +1,4 @@
+// Утилита генерации демо-данных в PostgreSQL (scripts для ЛР4/ЛР6).
 package main
 
 import (
@@ -51,97 +52,6 @@ func addUsers(pool *pgxpool.Pool) ([]uuid.UUID, error) {
 	// }
 
 	return userIDs, nil
-}
-
-// addReferrals создает реферальные связи для случайных пользователей
-func addReferrals(pool *pgxpool.Pool, userIDs []uuid.UUID) error {
-	// Выбираем 50 случайных пользователей, которые будут приглашать других
-	referrers := make([]uuid.UUID, 50)
-	for i := range referrers {
-		referrers[i] = userIDs[rand.Intn(len(userIDs))]
-	}
-
-	referralCount := 0
-
-	// Для каждого приглашающего создаем несколько приглашенных
-	for _, referrerID := range referrers {
-		// Каждый приглашающий приглашает от 3 до 10 человек
-		numReferrals := 3 + rand.Intn(8)
-
-		for j := 0; j < numReferrals; j++ {
-			// Выбираем случайного пользователя как приглашенного
-			referredID := userIDs[rand.Intn(len(userIDs))]
-
-			// Проверяем, чтобы не приглашать самого себя
-			if referredID == referrerID {
-				continue
-			}
-
-			// Проверяем, чтобы пользователь не был уже чьим-то рефералом
-			var exists bool
-			err := pool.QueryRow(context.Background(), `
-				SELECT EXISTS(SELECT 1 FROM user_referrals WHERE referred_id = $1)
-			`, referredID).Scan(&exists)
-
-			if err != nil {
-				return fmt.Errorf("failed to check referral existence: %w", err)
-			}
-
-			if exists {
-				continue // этот пользователь уже чей-то реферал
-			}
-
-			// Добавляем реферальную связь
-			_, err = pool.Exec(context.Background(), `
-				INSERT INTO user_referrals (referrer_id, referred_id, created_at)
-				VALUES ($1, $2, $3)
-			`, referrerID, referredID, time.Now().Add(-time.Duration(rand.Intn(365))*24*time.Hour))
-
-			if err != nil {
-				log.Printf("Warning: failed to insert referral: %v", err)
-			} else {
-				referralCount++
-			}
-		}
-	}
-
-	log.Printf("Added %d referral relationships", referralCount)
-
-	// Логируем статистику
-	if err := logReferralStats(pool); err != nil {
-		return fmt.Errorf("failed to log referral stats: %w", err)
-	}
-
-	return nil
-}
-
-// logReferralStats логирует статистику по рефералам
-func logReferralStats(pool *pgxpool.Pool) error {
-	// Топ пользователей по количеству приглашенных
-	rows, err := pool.Query(context.Background(), `
-		SELECT u.user_name, COUNT(ur.referred_id) as referral_count
-		FROM users u
-		JOIN user_referrals ur ON u.user_id = ur.referrer_id
-		GROUP BY u.user_id, u.user_name
-		ORDER BY referral_count DESC
-		LIMIT 10
-	`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-
-	log.Println("Top referrers:")
-	for rows.Next() {
-		var userName string
-		var count int
-		if err := rows.Scan(&userName, &count); err != nil {
-			return err
-		}
-		log.Printf("  %s: %d referrals", userName, count)
-	}
-
-	return nil
 }
 
 // generatePlanName создает название плана на основе имени сервиса и длительности
@@ -305,8 +215,8 @@ func addSubscriptions(pool *pgxpool.Pool, userIDs []uuid.UUID, planIDs []int, cr
 
 		// Создаем DTO для подписки
 		dto := usecase.SubscriptionDTO{
-			SubId:       0, // будет сгенерировано
-			UserId:      userID,
+			SubID:       0, // будет сгенерировано
+			UserID:      userID,
 			ServiceName: serviceName,
 			Price:       price,
 			SubType:     subType,

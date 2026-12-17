@@ -205,7 +205,7 @@ func (s *StatsService) GetServiceStatsFromCache(ctx context.Context) (*domain.St
 	// Кэшируем на 30 секунд
 	statsJSON, err := json.Marshal(stats)
 	if err == nil {
-		s.redis.Set(ctx, "service_stats", statsJSON, 30*time.Second)
+		_ = s.redis.Set(ctx, "service_stats", statsJSON, 30*time.Second)
 	}
 
 	stats.ExecutionTime = time.Since(start)

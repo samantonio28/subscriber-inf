@@ -1,3 +1,4 @@
+// Package usecase — бизнес-логика сервиса подписок (слой юзкейсов).
 package usecase
 
 import (
@@ -34,11 +35,11 @@ func (u *CreateSubUC) NewSub(ctx context.Context, input SubscriptionDTO) (int, e
 		u.logger.Info("generating new user ID for subscription")
 		sub.UserID = uuid.New()
 	}
-	subId, err := u.subR.StoreSub(ctx, sub)
+	subID, err := u.subR.StoreSub(ctx, sub)
 	if err != nil {
 		u.logger.Error("failed to store subscription", "error", err, "subscription", sub)
 		return 0, err
 	}
-	u.logger.Info("subscription created successfully", "subscription_id", subId, "user_id", sub.UserID)
-	return int(subId), nil
+	u.logger.Info("subscription created successfully", "subscription_id", subID, "user_id", sub.UserID)
+	return int(subID), nil
 }

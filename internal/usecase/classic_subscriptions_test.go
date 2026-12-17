@@ -51,7 +51,7 @@ func TestCreateSubUC_NewSub_Classic(t *testing.T) {
 
 	now := time.Now()
 	input := SubscriptionDTO{
-		UserId:      testutil.TestUUID(),
+		UserID:      testutil.TestUUID(),
 		ServiceName: "Netflix",
 		Price:       1000,
 		SubType:     "usual",
@@ -89,17 +89,17 @@ func TestGetSubUC_SubById_Classic(t *testing.T) {
 	}
 
 	// Act
-	dto, err := uc.SubById(ctx, 7)
+	dto, err := uc.SubByID(ctx, 7)
 
 	// Assert
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
-	if dto.SubId != 7 || dto.ServiceName != "Netflix" || dto.Price != 1000 {
+	if dto.SubID != 7 || dto.ServiceName != "Netflix" || dto.Price != 1000 {
 		t.Errorf("unexpected DTO: %+v", dto)
 	}
-	if dto.UserId != userID {
-		t.Errorf("expected user id %v, got %v", userID, dto.UserId)
+	if dto.UserID != userID {
+		t.Errorf("expected user id %v, got %v", userID, dto.UserID)
 	}
 }
 
@@ -121,7 +121,7 @@ func TestGetSubsUC_SubsByUserId_Classic(t *testing.T) {
 	}
 
 	// Act
-	subs, err := uc.SubsByUserId(ctx, userID)
+	subs, err := uc.SubsByUserID(ctx, userID)
 
 	// Assert
 	if err != nil {
@@ -130,7 +130,7 @@ func TestGetSubsUC_SubsByUserId_Classic(t *testing.T) {
 	if len(subs) != 1 {
 		t.Fatalf("expected 1 subscription, got %d", len(subs))
 	}
-	if subs[0].SubId != 1 || subs[0].Price != 500 {
+	if subs[0].SubID != 1 || subs[0].Price != 500 {
 		t.Errorf("unexpected subscription: %+v", subs[0])
 	}
 }
@@ -194,7 +194,7 @@ func TestUpdateSubUC_UpdateSub_Classic(t *testing.T) {
 	}
 
 	input := SubscriptionDTO{
-		UserId:      userID,
+		UserID:      userID,
 		ServiceName: "Netflix",
 		Price:       1100,
 		SubType:     "usual",

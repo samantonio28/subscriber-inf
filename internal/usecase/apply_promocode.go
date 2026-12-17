@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/samantonio28/subscriber-inf/internal/domain"
@@ -40,9 +39,6 @@ func (uc *ApplyPromocodeUC) Apply(ctx context.Context, input ApplyPromocodeInput
 	// 1. Get subscription
 	sub, err := uc.subRepo.Sub(ctx, domain.SubID(input.SubscriptionID))
 	if err != nil {
-		if errors.Is(err, domain.ErrSubscriptionNotFound) {
-			return nil, domain.ErrSubscriptionNotFound
-		}
 		uc.logger.Error("failed to get subscription", "error", err)
 		return nil, err
 	}
@@ -50,9 +46,6 @@ func (uc *ApplyPromocodeUC) Apply(ctx context.Context, input ApplyPromocodeInput
 	// 2. Get promocode by value
 	promo, err := uc.promoRepo.GetByCode(ctx, input.PromocodeValue)
 	if err != nil {
-		if errors.Is(err, domain.ErrPromocodeNotFound) {
-			return nil, domain.ErrPromocodeNotFound
-		}
 		uc.logger.Error("failed to get promocode", "error", err)
 		return nil, err
 	}
@@ -62,19 +55,13 @@ func (uc *ApplyPromocodeUC) Apply(ctx context.Context, input ApplyPromocodeInput
 		return nil, err
 	}
 
-	// 4. Determine application type: new subscription or renewal
-	isNew := isNewSubscription(sub)
-	isRenewal := isActiveSubscription(sub) && sub.SubType.String() != "promocode"
-
-	if !isNew && !isRenewal {
-		return nil, domain.ErrPromocodeNotApplicable
+	// 4-5. Определить тип применения и проверить, не применён ли промокод (ЛР №7:
+	// проверки вынесены в хелперы, чтобы CCN Apply не росла)
+	isNew, err := resolveApplicationType(sub)
+	if err != nil {
+		return nil, err
 	}
-
-	// 5. Check if promocode already applied to this subscription
-	if sub.SubType.String() == "promocode" {
-		return nil, domain.ErrSubscriptionAlreadyHasPromocode
-	}
-	if promo.SubID != nil && *promo.SubID == int(sub.SubId) {
+	if promocodeAlreadyApplied(promo, sub) {
 		return nil, domain.ErrPromocodeAlreadyApplied
 	}
 
@@ -85,7 +72,7 @@ func (uc *ApplyPromocodeUC) Apply(ctx context.Context, input ApplyPromocodeInput
 	// 7. Update subscription with new price and sub_type = promocode
 	promocodeID := int(promo.PromocodeID)
 	updatedSub, err := domain.NewSubscription(
-		sub.SubId,
+		sub.SubID,
 		sub.UserID,
 		sub.ServiceName,
 		newPrice,
@@ -139,19 +126,10 @@ func validatePromocode(promo domain.Promocode, sub domain.Subscription) error {
 	if promo.CurUses >= promo.MaxUses {
 		return domain.ErrPromocodeMaxUsesReached
 	}
-	// Check if promocode is bound to specific service, plan, or subscription
-	// TODO: implement mapping between service name and service ID
-	// For now, skip service ID check
-	// Also check plan_id and sub_id if they are set
-	if promo.ServiceID != 0 {
-		// need to map service name to service ID
-		// placeholder: assume service ID matches if we have mapping
-	}
-	if promo.PlanID != nil {
-		// need to check if subscription belongs to this plan
-		// placeholder: skip for now
-	}
-	if promo.SubID != nil && *promo.SubID != int(sub.SubId) {
+	// Check if promocode is bound to specific subscription
+	// TODO: mapping between service name and service ID, plan ownership check
+	// (пустые ветки-заглушки удалены — ЛР №7, staticcheck SA9003)
+	if promo.SubID != nil && *promo.SubID != int(sub.SubID) {
 		return domain.ErrPromocodeNotApplicable
 	}
 	return nil
@@ -166,4 +144,24 @@ func isActiveSubscription(sub domain.Subscription) bool {
 	// Subscription is active if current time is within start and end dates
 	now := time.Now()
 	return (sub.StartDate.Before(now) || sub.StartDate.Equal(now)) && (sub.EndDate.IsZero() || sub.EndDate.After(now) || sub.EndDate.Equal(now))
+}
+
+// resolveApplicationType определяет, применим ли промокод к подписке:
+// новая подписка или продление активной. Возвращает isNew для логирования.
+// Выделено из Apply, чтобы не раздувать его цикломатическую сложность (ЛР №7).
+func resolveApplicationType(sub domain.Subscription) (bool, error) {
+	isRenewal := isActiveSubscription(sub) && sub.SubType.String() != "promocode"
+
+	if !isNewSubscription(sub) && !isRenewal {
+		return false, domain.ErrPromocodeNotApplicable
+	}
+	if sub.SubType.String() == "promocode" {
+		return false, domain.ErrSubscriptionAlreadyHasPromocode
+	}
+	return isNewSubscription(sub), nil
+}
+
+// promocodeAlreadyApplied сообщает, был ли промокод уже применён к этой подписке (ЛР №7).
+func promocodeAlreadyApplied(promo domain.Promocode, sub domain.Subscription) bool {
+	return promo.SubID != nil && *promo.SubID == int(sub.SubID)
 }

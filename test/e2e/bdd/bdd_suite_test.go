@@ -69,18 +69,18 @@ func redisAddr() string {
 
 // bddState — состояние текущего сценария.
 type bddState struct {
-	email           string
-	password        string // начальный пароль (из E2E_TECH_USER_PASSWORD)
-	newPassword     string // пароль, установленный сменой/восстановлением
-	userID          string
-	authCode        string // последний код 2FA из письма
-	recoveryCode    string // последний код восстановления из письма
-	lastStatus      int
-	lastBody        string
-	statuses        []int // статусы серии запросов (лимит попыток)
-	pool            *pgxpool.Pool
-	rdb             *redis.Client
-	ctx             context.Context
+	email        string
+	password     string // начальный пароль (из E2E_TECH_USER_PASSWORD)
+	newPassword  string // пароль, установленный сменой/восстановлением
+	userID       string
+	authCode     string // последний код 2FA из письма
+	recoveryCode string // последний код восстановления из письма
+	lastStatus   int
+	lastBody     string
+	statuses     []int // статусы серии запросов (лимит попыток)
+	pool         *pgxpool.Pool
+	rdb          *redis.Client
+	ctx          context.Context
 }
 
 var s = &bddState{}
@@ -442,8 +442,8 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 			wrong = "111111"
 		}
 		s.do(http.MethodPost, "/auth/recover/confirm", "", map[string]any{
-			"email":           s.email,
-			"code":            wrong,
+			"email":            s.email,
+			"code":             wrong,
 			"new_login_secret": s.password + "-NEW",
 		})
 		return nil
@@ -485,18 +485,18 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.When(`^пользователь меняет пароль с текущим на новый$`, func() error {
 		s.newPassword = s.password + "-CHANGED"
 		s.do(http.MethodPut, "/auth/password", s.userID, map[string]any{
-			"user_id":             s.userID,
+			"user_id":              s.userID,
 			"current_login_secret": s.password,
-			"new_login_secret":    s.newPassword,
+			"new_login_secret":     s.newPassword,
 		})
 		return nil
 	})
 
 	ctx.When(`^пользователь меняет пароль, указав неверный текущий$`, func() error {
 		s.do(http.MethodPut, "/auth/password", s.userID, map[string]any{
-			"user_id":             s.userID,
+			"user_id":              s.userID,
 			"current_login_secret": s.password + "-WRONG",
-			"new_login_secret":    s.password + "-CHANGED",
+			"new_login_secret":     s.password + "-CHANGED",
 		})
 		return nil
 	})
@@ -504,9 +504,9 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.When(`^неаутентифицированный пользователь меняет пароль$`, func() error {
 		// Нет заголовка X-User-ID — аутентификация не пройдена.
 		s.do(http.MethodPut, "/auth/password", "", map[string]any{
-			"user_id":             s.userID,
+			"user_id":              s.userID,
 			"current_login_secret": s.password,
-			"new_login_secret":    s.password + "-CHANGED",
+			"new_login_secret":     s.password + "-CHANGED",
 		})
 		return nil
 	})
@@ -540,10 +540,10 @@ func TestMain(m *testing.M) {
 	defer f.Close()
 
 	opts := godog.Options{
-		Paths:     []string{"features"},
-		Format:    "cucumber",
-		Output:    f,
-		Strict:    true,
+		Paths:  []string{"features"},
+		Format: "cucumber",
+		Output: f,
+		Strict: true,
 	}
 
 	connectStands()

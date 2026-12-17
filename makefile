@@ -174,3 +174,42 @@ e2e-bdd: test-up service-up
 bdd-report: e2e-bdd
 	allure generate allure-results -o reports/allure-bdd --clean
 	open reports/allure-bdd/index.html
+
+# ============================================================================
+# ЛР №7: статический анализ (code style, цикломатическая сложность, Холстед)
+# ============================================================================
+
+# golangci-lint: линтеры (errcheck, govet, staticcheck, unused, revive) +
+# гейт цикломатической сложности cyclop max-complexity=10 (.golangci.yml)
+lint:
+	golangci-lint run
+
+# проверка форматирования (gofmt — стандарт Go)
+fmt-check:
+	@out=$$(gofmt -l internal pkg cmd tools scripts); \
+	if [ -n "$$out" ]; then echo "gofmt: не отформатированы:"; echo "$$out"; exit 1; \
+	else echo "gofmt: OK"; fi
+
+# go vet — встроенный статический анализатор
+vet:
+	go vet ./...
+
+# цикломатическая сложность: gocyclo, порог 10 (вне гейта: тесты, сгенерированный код)
+complexity:
+	@out=$$(gocyclo -over 10 internal pkg cmd | grep -vE '_test\.go|\.gen\.go|openapi_client_gen|generated/' || true); \
+	if [ -n "$$out" ]; then echo "цикломатическая сложность > 10:"; echo "$$out"; exit 1; \
+	else echo "цикломатическая сложность: OK (макс 10)"; fi
+
+# метрики Холстеда + CCN-гейт через lizard (scripts/halstead.sh)
+halstead:
+	./scripts/halstead.sh
+
+# все проверки статического анализа разом (используется в pre-commit и CI)
+static: fmt-check vet lint complexity halstead
+
+# установка pre-commit хука: git не даст коммитить, пока static не зелёный
+# (обход — git commit --no-verify, как и требует задание)
+install-hooks:
+	cp scripts/pre-commit .git/hooks/pre-commit
+	chmod +x .git/hooks/pre-commit
+	@echo "pre-commit hook установлен (.git/hooks/pre-commit)"

@@ -40,7 +40,7 @@ func NewSubscriptionType(s string) (*SubscriptionType, error) {
 }
 
 type Subscription struct {
-	SubId       SubID
+	SubID       SubID
 	UserID      uuid.UUID
 	ServiceName string
 	Price       int
@@ -52,7 +52,7 @@ type Subscription struct {
 }
 
 func NewSubscription(
-	subId SubID,
+	subID SubID,
 	userID uuid.UUID,
 	serviceName string,
 	price int,
@@ -62,8 +62,8 @@ func NewSubscription(
 	planID int,
 	promocodeID *int,
 ) (*Subscription, error) {
-	if subId < 0 {
-		return nil, errors.New("subId must be greater than 0")
+	if subID < 0 {
+		return nil, errors.New("subID must be greater than 0")
 	}
 	if serviceName == "" {
 		return nil, errors.New("serviceName must not be empty")
@@ -85,7 +85,7 @@ func NewSubscription(
 		return nil, errors.New("endDate must be greater than startDate")
 	}
 	return &Subscription{
-		SubId:       subId,
+		SubID:       subID,
 		UserID:      userID,
 		ServiceName: serviceName,
 		SubType:     *subtype,

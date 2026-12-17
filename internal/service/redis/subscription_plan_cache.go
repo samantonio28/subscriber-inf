@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/samantonio28/subscriber-inf/internal/domain"
@@ -61,6 +60,3 @@ func subscriptionPlanCacheKey(planID string) string {
 }
 
 // Helper to convert PlanID to string
-func planIDToString(planID domain.PlanID) string {
-	return strconv.Itoa(int(planID))
-}

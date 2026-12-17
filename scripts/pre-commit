@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# ЛР №7: pre-commit hook — не даёт закоммитить код, не прошедший
+# проверки статического анализа (обход: git commit --no-verify).
+# Установка: make install-hooks
+set -e
+cd "$(git rev-parse --show-toplevel)"
+
+echo "==> pre-commit: gofmt"
+make fmt-check
+echo "==> pre-commit: go vet"
+make vet
+echo "==> pre-commit: golangci-lint (code style + CCN<=10)"
+make lint
+echo "==> pre-commit: gocyclo (CCN<=10)"
+make complexity
+echo "==> pre-commit: lizard (Холстед + CCN<=10)"
+make halstead
+echo "==> pre-commit: все проверки пройдены"

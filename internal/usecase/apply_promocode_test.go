@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/mock/gomock"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
 	"github.com/samantonio28/subscriber-inf/internal/testutil"
+	"go.uber.org/mock/gomock"
 )
 
 // ---------------------------------------------------------------------------
@@ -61,7 +61,7 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 	t.Run("applies discount to a new subscription", func(t *testing.T) {
 		// Arrange
 		sub := domain.Subscription{
-			SubId:       1,
+			SubID:       1,
 			UserID:      testutil.TestUUID(),
 			ServiceName: "Netflix",
 			Price:       1000,
@@ -83,7 +83,7 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockPromo := mock.NewMockPromocodeRepository(ctrl)
 
-		mockSub.EXPECT().Sub(ctx, sub.SubId).Return(sub, nil)
+		mockSub.EXPECT().Sub(ctx, sub.SubID).Return(sub, nil)
 		mockPromo.EXPECT().GetByCode(ctx, promo.Value).Return(promo, nil)
 		mockSub.EXPECT().UpdateSub(ctx, gomock.Any()).DoAndReturn(
 			func(_ context.Context, s domain.Subscription) error {
@@ -104,7 +104,7 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 		}
 
 		// Act
-		out, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubId), PromocodeValue: promo.Value})
+		out, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubID), PromocodeValue: promo.Value})
 
 		// Assert
 		if err != nil {
@@ -131,7 +131,7 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 
 	t.Run("inactive promocode rejected", func(t *testing.T) {
 		sub := domain.Subscription{
-			SubId: 1, UserID: testutil.TestUUID(), ServiceName: "N", Price: 1000,
+			SubID: 1, UserID: testutil.TestUUID(), ServiceName: "N", Price: 1000,
 			SubType: domain.SubTypeUsual, StartDate: now.Add(-time.Hour),
 			EndDate: now.Add(30 * 24 * time.Hour), PlanID: 1,
 		}
@@ -143,12 +143,12 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockPromo := mock.NewMockPromocodeRepository(ctrl)
 
-		mockSub.EXPECT().Sub(ctx, sub.SubId).Return(sub, nil)
+		mockSub.EXPECT().Sub(ctx, sub.SubID).Return(sub, nil)
 		mockPromo.EXPECT().GetByCode(ctx, promo.Value).Return(promo, nil)
 
 		uc, _ := NewApplyPromocodeUC(mockSub, mockPromo, &testutil.NopLogger{})
 
-		_, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubId), PromocodeValue: promo.Value})
+		_, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubID), PromocodeValue: promo.Value})
 		if !errors.Is(err, domain.ErrPromocodeNotActive) {
 			t.Fatalf("expected ErrPromocodeNotActive, got %v", err)
 		}
@@ -156,7 +156,7 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 
 	t.Run("expired promocode rejected", func(t *testing.T) {
 		sub := domain.Subscription{
-			SubId: 1, UserID: testutil.TestUUID(), ServiceName: "N", Price: 1000,
+			SubID: 1, UserID: testutil.TestUUID(), ServiceName: "N", Price: 1000,
 			SubType: domain.SubTypeUsual, StartDate: now.Add(-time.Hour),
 			EndDate: now.Add(30 * 24 * time.Hour), PlanID: 1,
 		}
@@ -168,12 +168,12 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockPromo := mock.NewMockPromocodeRepository(ctrl)
 
-		mockSub.EXPECT().Sub(ctx, sub.SubId).Return(sub, nil)
+		mockSub.EXPECT().Sub(ctx, sub.SubID).Return(sub, nil)
 		mockPromo.EXPECT().GetByCode(ctx, promo.Value).Return(promo, nil)
 
 		uc, _ := NewApplyPromocodeUC(mockSub, mockPromo, &testutil.NopLogger{})
 
-		_, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubId), PromocodeValue: promo.Value})
+		_, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubID), PromocodeValue: promo.Value})
 		if !errors.Is(err, domain.ErrPromocodeExpired) {
 			t.Fatalf("expected ErrPromocodeExpired, got %v", err)
 		}
@@ -181,7 +181,7 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 
 	t.Run("subscription update failure propagated", func(t *testing.T) {
 		sub := domain.Subscription{
-			SubId: 1, UserID: testutil.TestUUID(), ServiceName: "N", Price: 1000,
+			SubID: 1, UserID: testutil.TestUUID(), ServiceName: "N", Price: 1000,
 			SubType: domain.SubTypeUsual, StartDate: now.Add(time.Hour),
 			EndDate: now.Add(30 * 24 * time.Hour), PlanID: 1,
 		}
@@ -193,13 +193,13 @@ func TestApplyPromocodeUC_Apply(t *testing.T) {
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockPromo := mock.NewMockPromocodeRepository(ctrl)
 
-		mockSub.EXPECT().Sub(ctx, sub.SubId).Return(sub, nil)
+		mockSub.EXPECT().Sub(ctx, sub.SubID).Return(sub, nil)
 		mockPromo.EXPECT().GetByCode(ctx, promo.Value).Return(promo, nil)
 		mockSub.EXPECT().UpdateSub(ctx, gomock.Any()).Return(errors.New("db failure"))
 
 		uc, _ := NewApplyPromocodeUC(mockSub, mockPromo, &testutil.NopLogger{})
 
-		_, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubId), PromocodeValue: promo.Value})
+		_, err := uc.Apply(ctx, ApplyPromocodeInput{SubscriptionID: int(sub.SubID), PromocodeValue: promo.Value})
 		if err == nil || err.Error() != "db failure" {
 			t.Fatalf("expected db failure, got %v", err)
 		}

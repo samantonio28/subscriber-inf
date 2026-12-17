@@ -22,11 +22,11 @@ func NewUpdateSubUC(subR domain.SubscriptionRepository, logger logger.Logger) (*
 	return &UpdateSubUC{subR: subR, logger: logger}, nil
 }
 
-func (u *UpdateSubUC) UpdateSub(ctx context.Context, subId int, input SubscriptionDTO) error {
-	u.logger.Info("Updating subscription", subId)
-	subToCheck, err := u.subR.Sub(ctx, domain.SubID(subId))
+func (u *UpdateSubUC) UpdateSub(ctx context.Context, subID int, input SubscriptionDTO) error {
+	u.logger.Info("Updating subscription", subID)
+	subToCheck, err := u.subR.Sub(ctx, domain.SubID(subID))
 	if err != nil {
-		u.logger.Error("not exists:", subId, err)
+		u.logger.Error("not exists:", subID, err)
 		return err
 	}
 	if input.StartDate.IsZero() {
@@ -40,12 +40,12 @@ func (u *UpdateSubUC) UpdateSub(ctx context.Context, subId int, input Subscripti
 		u.logger.Error("invalid input:", input, err)
 		return err
 	}
-	s.SubId = domain.SubID(subId)
+	s.SubID = domain.SubID(subID)
 	err = u.subR.UpdateSub(ctx, s)
 	if err != nil {
-		u.logger.Error("error updating subscription:", subId, err)
+		u.logger.Error("error updating subscription:", subID, err)
 		return err
 	}
-	u.logger.Info("subscription updated:", subId)
+	u.logger.Info("subscription updated:", subID)
 	return nil
 }

@@ -229,7 +229,7 @@ func TestLoginUC(t *testing.T) {
 		uc, _ := NewLoginUC(m.userR, m.cache, m.mail, m.logger)
 		m.userR.EXPECT().GetUserByEmail(m.ctx, user.Email).Return(user, nil)
 		m.cache.EXPECT().Exists(m.ctx, domain.AuthLockKey(user.UserID)).Return(false, nil)
-		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(fmt.Sprint(domain.MaxLoginAttempts - 1), nil)
+		m.cache.EXPECT().Get(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(fmt.Sprint(domain.MaxLoginAttempts-1), nil)
 		m.cache.EXPECT().Set(m.ctx, domain.AuthLockKey(user.UserID), "1", domain.LockDuration).Return(nil)
 		m.cache.EXPECT().Delete(m.ctx, domain.AuthFailuresKey(user.UserID)).Return(nil)
 		if _, err := uc.Login(m.ctx, LoginDTO{Email: user.Email, Secret: "nope-wrong"}); !errors.Is(err, domain.ErrAccountLocked) {

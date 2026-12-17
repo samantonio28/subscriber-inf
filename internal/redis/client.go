@@ -1,3 +1,4 @@
+// Package redis — подключение и конфигурация клиента Redis.
 package redis
 
 import (

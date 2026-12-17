@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/mock/gomock"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNewCreatePromocodeUC(t *testing.T) {
@@ -79,7 +79,7 @@ func TestCreatePromocodeUC_Create(t *testing.T) {
 		}
 
 		mockRepo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(domain.PromocodeID(123), nil)
-		
+
 		id, err := uc.Create(context.Background(), input)
 		if err != nil {
 			t.Errorf("expected no error, got %v", err)

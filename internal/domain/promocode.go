@@ -65,30 +65,10 @@ func NewPromocode(
 	status PromocodeStatus,
 	durationDays int,
 ) (*Promocode, error) {
-	if serviceID <= 0 {
-		return nil, errors.New("serviceID must be greater than 0")
+	if err := validatePromocodeInput(serviceID, value, discount, maxUses, curUses, expiresAt); err != nil {
+		return nil, err
 	}
-	if value == "" {
-		return nil, errors.New("promocode must not be empty")
-	}
-	if discount < 0 || discount > 100 {
-		return nil, errors.New("discount must be between 0 and 100")
-	}
-	if maxUses < 1 {
-		return nil, errors.New("maxUses must be at least 1")
-	}
-	if curUses < 0 || curUses > maxUses {
-		return nil, errors.New("curUses must be between 0 and maxUses")
-	}
-	if expiresAt.IsZero() {
-		return nil, errors.New("expiresAt must not be zero")
-	}
-	if createdAt.IsZero() {
-		createdAt = time.Now()
-	}
-	if durationDays <= 0 {
-		durationDays = 3
-	}
+	createdAt, durationDays = normalizePromocodeDefaults(createdAt, durationDays)
 	return &Promocode{
 		PromocodeID:  promocodeID,
 		ServiceID:    serviceID,
@@ -103,4 +83,39 @@ func NewPromocode(
 		Status:       status,
 		DurationDays: durationDays,
 	}, nil
+}
+
+// validatePromocodeInput проверяет корректность полей промокода (ЛР №7:
+// валидация выделена из конструктора, чтобы не расти его цикломатическая сложность).
+func validatePromocodeInput(serviceID int, value string, discount, maxUses, curUses int, expiresAt time.Time) error {
+	if serviceID <= 0 {
+		return errors.New("serviceID must be greater than 0")
+	}
+	if value == "" {
+		return errors.New("promocode must not be empty")
+	}
+	if discount < 0 || discount > 100 {
+		return errors.New("discount must be between 0 and 100")
+	}
+	if maxUses < 1 {
+		return errors.New("maxUses must be at least 1")
+	}
+	if curUses < 0 || curUses > maxUses {
+		return errors.New("curUses must be between 0 and maxUses")
+	}
+	if expiresAt.IsZero() {
+		return errors.New("expiresAt must not be zero")
+	}
+	return nil
+}
+
+// normalizePromocodeDefaults подставляет значения по умолчанию (ЛР №7).
+func normalizePromocodeDefaults(createdAt time.Time, durationDays int) (time.Time, int) {
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+	}
+	if durationDays <= 0 {
+		durationDays = 3
+	}
+	return createdAt, durationDays
 }

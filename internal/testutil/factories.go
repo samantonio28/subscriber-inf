@@ -31,7 +31,7 @@ func TestUser(balance int) domain.User {
 func TestSubscription() domain.Subscription {
 	now := time.Now()
 	return domain.Subscription{
-		SubId:       1,
+		SubID:       1,
 		UserID:      TestUUID(),
 		ServiceName: "Netflix",
 		Price:       1000,

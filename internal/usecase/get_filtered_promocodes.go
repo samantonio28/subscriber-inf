@@ -44,38 +44,77 @@ func (uc *GetFilteredPromocodesUC) GetFiltered(ctx context.Context, filter Promo
 		return nil, err
 	}
 
-	// Применить фильтры
+	// Применить фильтры: каждый фильтр — предикат «промокод проходит» (ЛР №7:
+	// вынесено в matchers, чтобы CCN GetFiltered не росла с числом фильтров)
 	var filtered []domain.Promocode
 	for _, pc := range all {
-		if filter.ServiceID != nil && pc.ServiceID != *filter.ServiceID {
-			continue
+		if filter.matches(pc) {
+			filtered = append(filtered, pc)
 		}
-		if filter.PlanID != nil && (pc.PlanID == nil || *pc.PlanID != *filter.PlanID) {
-			continue
-		}
-		if filter.SubID != nil && (pc.SubID == nil || *pc.SubID != *filter.SubID) {
-			continue
-		}
-		if filter.Status != nil && pc.Status != *filter.Status {
-			continue
-		}
-		if filter.DiscountMin != nil && pc.Discount < *filter.DiscountMin {
-			continue
-		}
-		if filter.DiscountMax != nil && pc.Discount > *filter.DiscountMax {
-			continue
-		}
-		if filter.ExpiresBefore != nil && (pc.ExpiresAt.IsZero() || !pc.ExpiresAt.Before(*filter.ExpiresBefore)) {
-			continue
-		}
-		if filter.ExpiresAfter != nil && (pc.ExpiresAt.IsZero() || !pc.ExpiresAt.After(*filter.ExpiresAfter)) {
-			continue
-		}
-		if filter.CodeContains != nil && !strings.Contains(strings.ToLower(pc.Value), strings.ToLower(*filter.CodeContains)) {
-			continue
-		}
-		filtered = append(filtered, pc)
 	}
 
 	return filtered, nil
+}
+
+// matches возвращает true, если промокод проходит все активные фильтры.
+// Предикаты написаны как «пропустить, если фильтр не задан ИЛИ совпадает» —
+// это точная инверсия прежних условий continue.
+func (f PromocodeFilter) matches(pc domain.Promocode) bool {
+	for _, m := range f.matchers() {
+		if !m(pc) {
+			return false
+		}
+	}
+	return true
+}
+
+func (f PromocodeFilter) matchers() []func(domain.Promocode) bool {
+	return []func(domain.Promocode) bool{
+		f.matchService,
+		f.matchPlan,
+		f.matchSub,
+		f.matchStatus,
+		f.matchDiscountMin,
+		f.matchDiscountMax,
+		f.matchExpiresBefore,
+		f.matchExpiresAfter,
+		f.matchCodeContains,
+	}
+}
+
+func (f PromocodeFilter) matchService(pc domain.Promocode) bool {
+	return f.ServiceID == nil || pc.ServiceID == *f.ServiceID
+}
+
+func (f PromocodeFilter) matchPlan(pc domain.Promocode) bool {
+	return f.PlanID == nil || (pc.PlanID != nil && *pc.PlanID == *f.PlanID)
+}
+
+func (f PromocodeFilter) matchSub(pc domain.Promocode) bool {
+	return f.SubID == nil || (pc.SubID != nil && *pc.SubID == *f.SubID)
+}
+
+func (f PromocodeFilter) matchStatus(pc domain.Promocode) bool {
+	return f.Status == nil || pc.Status == *f.Status
+}
+
+func (f PromocodeFilter) matchDiscountMin(pc domain.Promocode) bool {
+	return f.DiscountMin == nil || pc.Discount >= *f.DiscountMin
+}
+
+func (f PromocodeFilter) matchDiscountMax(pc domain.Promocode) bool {
+	return f.DiscountMax == nil || pc.Discount <= *f.DiscountMax
+}
+
+func (f PromocodeFilter) matchExpiresBefore(pc domain.Promocode) bool {
+	return f.ExpiresBefore == nil || (!pc.ExpiresAt.IsZero() && pc.ExpiresAt.Before(*f.ExpiresBefore))
+}
+
+func (f PromocodeFilter) matchExpiresAfter(pc domain.Promocode) bool {
+	return f.ExpiresAfter == nil || (!pc.ExpiresAt.IsZero() && pc.ExpiresAt.After(*f.ExpiresAfter))
+}
+
+func (f PromocodeFilter) matchCodeContains(pc domain.Promocode) bool {
+	return f.CodeContains == nil ||
+		strings.Contains(strings.ToLower(pc.Value), strings.ToLower(*f.CodeContains))
 }

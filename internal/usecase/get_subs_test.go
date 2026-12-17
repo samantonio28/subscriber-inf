@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/mock/gomock"
 	"github.com/google/uuid"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	mock "github.com/samantonio28/subscriber-inf/internal/mocks"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNewGetSubsUC(t *testing.T) {
@@ -68,7 +68,7 @@ func TestGetSubsUC_SubsByUserId(t *testing.T) {
 		userID := uuid.New()
 		subs := []domain.Subscription{
 			{
-				SubId:       1,
+				SubID:       1,
 				UserID:      userID,
 				ServiceName: "Service A",
 				Price:       100,
@@ -77,7 +77,7 @@ func TestGetSubsUC_SubsByUserId(t *testing.T) {
 				EndDate:     time.Now().AddDate(0, 1, 0),
 			},
 			{
-				SubId:       2,
+				SubID:       2,
 				UserID:      userID,
 				ServiceName: "Service B",
 				Price:       200,
@@ -91,7 +91,7 @@ func TestGetSubsUC_SubsByUserId(t *testing.T) {
 		mockRepo.EXPECT().UserSubs(gomock.Any(), userID).Return(subs, nil)
 		mockLogger.EXPECT().Info("got subscriptions by user id", "user_id", userID, "count", 2).Times(1)
 
-		result, err := uc.SubsByUserId(context.Background(), userID)
+		result, err := uc.SubsByUserID(context.Background(), userID)
 		if err != nil {
 			t.Errorf("expected no error, got %v", err)
 		}
@@ -108,7 +108,7 @@ func TestGetSubsUC_SubsByUserId(t *testing.T) {
 		mockRepo.EXPECT().UserSubs(gomock.Any(), userID).Return(nil, expectedErr)
 		// Error call is already covered by AnyTimes() expectation
 
-		result, err := uc.SubsByUserId(context.Background(), userID)
+		result, err := uc.SubsByUserID(context.Background(), userID)
 		if err != expectedErr {
 			t.Errorf("expected error %v, got %v", expectedErr, err)
 		}
@@ -125,7 +125,7 @@ func TestGetSubsUC_SubsByUserId(t *testing.T) {
 		mockRepo.EXPECT().UserSubs(gomock.Any(), userID).Return(subs, nil)
 		mockLogger.EXPECT().Info("got subscriptions by user id", "user_id", userID, "count", 0).Times(1)
 
-		result, err := uc.SubsByUserId(context.Background(), userID)
+		result, err := uc.SubsByUserID(context.Background(), userID)
 		if err != nil {
 			t.Errorf("expected no error, got %v", err)
 		}

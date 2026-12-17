@@ -65,7 +65,7 @@ func (u *PurchaseSubscriptionUC) Purchase(ctx context.Context, input PurchaseSub
 	months := (input.DurationDays + 29) / 30 // ceil(days/30)
 	endDate := startDate.AddDate(0, int(months), 0)
 	sub, err := domain.NewSubscription(
-		0, // subId будет сгенерирован репозиторием
+		0, // subID будет сгенерирован репозиторием
 		input.UserID,
 		input.ServiceName,
 		input.Price,
@@ -80,7 +80,7 @@ func (u *PurchaseSubscriptionUC) Purchase(ctx context.Context, input PurchaseSub
 		return 0, err
 	}
 
-	subId, err := u.subR.StoreSub(ctx, *sub)
+	subID, err := u.subR.StoreSub(ctx, *sub)
 	if err != nil {
 		u.logger.Error("failed to store subscription", "error", err)
 		return 0, err
@@ -111,6 +111,6 @@ func (u *PurchaseSubscriptionUC) Purchase(ctx context.Context, input PurchaseSub
 		return 0, err
 	}
 
-	u.logger.Info("subscription purchased successfully", "subscription_id", subId, "user_id", input.UserID)
-	return int(subId), nil
+	u.logger.Info("subscription purchased successfully", "subscription_id", subID, "user_id", input.UserID)
+	return int(subID), nil
 }

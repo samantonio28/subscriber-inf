@@ -113,196 +113,115 @@ func NewSubsServer(
 	redisClient *redis.Client,
 	logger *logger.LogrusLogger,
 ) (*SubsServer, error) {
-	createSubUC, err := usecase.NewCreateSubUC(repo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create CreateSubUC: %w", err)
+	// Все юзкейсы создаются по одному шаблону: конструктор + проверка ошибки.
+	// Список пар «имя → конструктор» прогоняется через цикл, что держит
+	// цикломатическую сложность функции константой независимо от числа юзкейсов (ЛР №7).
+	type namedCtor struct {
+		name string
+		make func() (any, error)
 	}
-	deleteSubUC, err := usecase.NewDeleteSubUC(repo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create DeleteSubUC: %w", err)
-	}
-	getSubUC, err := usecase.NewGetSubUC(repo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create GetSubUC: %w", err)
-	}
-	getSubsUC, err := usecase.NewGetSubsUC(repo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create GetSubsUC: %w", err)
-	}
-	totalCostsUC, err := usecase.NewTotalCostsUC(repo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create TotalCostsUC: %w", err)
-	}
-	updateSubUC, err := usecase.NewUpdateSubUC(repo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create UpdateSubUC: %w", err)
-	}
-
-	// Promocode usecases
-	createPromoUC, err := usecase.NewCreatePromocodeUC(promoRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create CreatePromocodeUC: %w", err)
-	}
-	deletePromoUC, err := usecase.NewDeletePromocodeUC(promoRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create DeletePromocodeUC: %w", err)
-	}
-	getPromoUC, err := usecase.NewGetPromocodeUC(promoRepo, promoCache, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create GetPromocodeUC: %w", err)
-	}
-	updatePromoUC, err := usecase.NewUpdatePromocodeUC(promoRepo, promoCache, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create UpdatePromocodeUC: %w", err)
-	}
-	applyPromoUC, err := usecase.NewApplyPromocodeUC(repo, promoRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create ApplyPromocodeUC: %w", err)
-	}
-	statsOverviewUC, err := usecase.NewStatsOverviewUC(repo, promoRepo, statsService, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create StatsOverviewUC: %w", err)
+	ctors := []namedCtor{
+		{"CreateSubUC", func() (any, error) { return usecase.NewCreateSubUC(repo, logger) }},
+		{"DeleteSubUC", func() (any, error) { return usecase.NewDeleteSubUC(repo, logger) }},
+		{"GetSubUC", func() (any, error) { return usecase.NewGetSubUC(repo, logger) }},
+		{"GetSubsUC", func() (any, error) { return usecase.NewGetSubsUC(repo, logger) }},
+		{"TotalCostsUC", func() (any, error) { return usecase.NewTotalCostsUC(repo, logger) }},
+		{"UpdateSubUC", func() (any, error) { return usecase.NewUpdateSubUC(repo, logger) }},
+		{"CreatePromocodeUC", func() (any, error) { return usecase.NewCreatePromocodeUC(promoRepo, logger) }},
+		{"DeletePromocodeUC", func() (any, error) { return usecase.NewDeletePromocodeUC(promoRepo, logger) }},
+		{"GetPromocodeUC", func() (any, error) { return usecase.NewGetPromocodeUC(promoRepo, promoCache, logger) }},
+		{"UpdatePromocodeUC", func() (any, error) { return usecase.NewUpdatePromocodeUC(promoRepo, promoCache, logger) }},
+		{"ApplyPromocodeUC", func() (any, error) { return usecase.NewApplyPromocodeUC(repo, promoRepo, logger) }},
+		{"StatsOverviewUC", func() (any, error) { return usecase.NewStatsOverviewUC(repo, promoRepo, statsService, logger) }},
+		{"GetFilteredPromocodesUC", func() (any, error) { return usecase.NewGetFilteredPromocodesUC(promoRepo, logger) }},
+		{"GetFilteredSubscriptionPlansUC", func() (any, error) { return usecase.NewGetFilteredSubscriptionPlansUC(planRepo, logger) }},
+		{"CreateSubscriptionPlanUC", func() (any, error) { return usecase.NewCreateSubscriptionPlanUC(planRepo, logger) }},
+		{"GetSubscriptionPlanUC", func() (any, error) { return usecase.NewGetSubscriptionPlanUC(planRepo, planCache, logger) }},
+		{"UpdateSubscriptionPlanUC", func() (any, error) { return usecase.NewUpdateSubscriptionPlanUC(planRepo, planCache, logger) }},
+		{"DeleteSubscriptionPlanUC", func() (any, error) { return usecase.NewDeleteSubscriptionPlanUC(planRepo, planCache, logger) }},
+		{"CreateUserUC", func() (any, error) { return usecase.NewCreateUserUC(userRepo, logger) }},
+		{"PurchaseSubscriptionUC", func() (any, error) { return usecase.NewPurchaseSubscriptionUC(userRepo, repo, paymentRepo, logger) }},
+		{"GetUserUC", func() (any, error) { return usecase.NewGetUserUC(userRepo, logger) }},
+		{"AddServiceToFavoritesUC", func() (any, error) { return usecase.NewAddServiceToFavoritesUC(userServiceRepo, logger) }},
+		{"DeleteServiceFromFavoritesUC", func() (any, error) { return usecase.NewDeleteServiceFromFavoritesUC(userServiceRepo, logger) }},
+		{"ListUserFavoritesUC", func() (any, error) { return usecase.NewListUserFavoritesUC(userServiceRepo, logger) }},
+		{"ListFavoritesByServiceUC", func() (any, error) { return usecase.NewListFavoritesByServiceUC(userServiceRepo, logger) }},
 	}
 
-	// Filtering usecases
-	getFilteredPromosUC, err := usecase.NewGetFilteredPromocodesUC(promoRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create GetFilteredPromocodesUC: %w", err)
-	}
-	getFilteredPlansUC, err := usecase.NewGetFilteredSubscriptionPlansUC(planRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create GetFilteredSubscriptionPlansUC: %w", err)
-	}
-
-	// Subscription plan usecases
-	createPlanUC, err := usecase.NewCreateSubscriptionPlanUC(planRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create CreateSubscriptionPlanUC: %w", err)
-	}
-	getPlanUC, err := usecase.NewGetSubscriptionPlanUC(planRepo, planCache, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create GetSubscriptionPlanUC: %w", err)
-	}
-	updatePlanUC, err := usecase.NewUpdateSubscriptionPlanUC(planRepo, planCache, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create UpdateSubscriptionPlanUC: %w", err)
-	}
-	deletePlanUC, err := usecase.NewDeleteSubscriptionPlanUC(planRepo, planCache, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create DeleteSubscriptionPlanUC: %w", err)
-	}
-
-	createUserUC, err := usecase.NewCreateUserUC(userRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create CreateUserUC: %w", err)
-	}
-	purchaseSubscriptionUC, err := usecase.NewPurchaseSubscriptionUC(userRepo, repo, paymentRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create PurchaseSubscriptionUC: %w", err)
-	}
-	getUserUC, err := usecase.NewGetUserUC(userRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create GetUserUC: %w", err)
-	}
-
-	// Favorites usecases
-	addServiceToFavoritesUC, err := usecase.NewAddServiceToFavoritesUC(userServiceRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create AddServiceToFavoritesUC: %w", err)
-	}
-	deleteServiceFromFavoritesUC, err := usecase.NewDeleteServiceFromFavoritesUC(userServiceRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create DeleteServiceFromFavoritesUC: %w", err)
-	}
-	listUserFavoritesUC, err := usecase.NewListUserFavoritesUC(userServiceRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create ListUserFavoritesUC: %w", err)
-	}
-	listFavoritesByServiceUC, err := usecase.NewListFavoritesByServiceUC(userServiceRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create ListFavoritesByServiceUC: %w", err)
-	}
-
-	// Auth usecases (ЛР №5): состояние (коды, блокировки) — в Redis,
-	// письма с одноразовыми кодами — через Mailer (outbox в Redis).
 	mailer, err := service.NewOutboxMailer(redisClient)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create OutboxMailer: %w", err)
 	}
-	registerAuthUC, err := usecase.NewRegisterAuthUC(userRepo, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create RegisterAuthUC: %w", err)
-	}
-	loginUC, err := usecase.NewLoginUC(userRepo, redisClient, mailer, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create LoginUC: %w", err)
-	}
-	verifyAuthCodeUC, err := usecase.NewVerifyAuthCodeUC(redisClient, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create VerifyAuthCodeUC: %w", err)
-	}
-	changePasswordUC, err := usecase.NewChangePasswordUC(userRepo, redisClient, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create ChangePasswordUC: %w", err)
-	}
-	recoverAuthUC, err := usecase.NewRecoverAuthUC(userRepo, redisClient, mailer, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create RecoverAuthUC: %w", err)
+	ctors = append(ctors, []namedCtor{
+		{"RegisterAuthUC", func() (any, error) { return usecase.NewRegisterAuthUC(userRepo, logger) }},
+		{"LoginUC", func() (any, error) { return usecase.NewLoginUC(userRepo, redisClient, mailer, logger) }},
+		{"VerifyAuthCodeUC", func() (any, error) { return usecase.NewVerifyAuthCodeUC(redisClient, logger) }},
+		{"ChangePasswordUC", func() (any, error) { return usecase.NewChangePasswordUC(userRepo, redisClient, logger) }},
+		{"RecoverAuthUC", func() (any, error) { return usecase.NewRecoverAuthUC(userRepo, redisClient, mailer, logger) }},
+	}...)
+
+	built := make(map[string]any, len(ctors))
+	for _, c := range ctors {
+		v, err := c.make()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create %s: %w", c.name, err)
+		}
+		built[c.name] = v
 	}
 
 	return &SubsServer{
-		CreateSubUC:  *createSubUC,
-		DeleteSubUC:  *deleteSubUC,
-		GetSubUC:     *getSubUC,
-		GetSubsUC:    *getSubsUC,
-		TotalCostsUC: *totalCostsUC,
-		UpdateSubUC:  *updateSubUC,
+		CreateSubUC:  *built["CreateSubUC"].(*usecase.CreateSubUC),
+		DeleteSubUC:  *built["DeleteSubUC"].(*usecase.DeleteSubUC),
+		GetSubUC:     *built["GetSubUC"].(*usecase.GetSubUC),
+		GetSubsUC:    *built["GetSubsUC"].(*usecase.GetSubsUC),
+		TotalCostsUC: *built["TotalCostsUC"].(*usecase.TotalCostsUC),
+		UpdateSubUC:  *built["UpdateSubUC"].(*usecase.UpdateSubUC),
 		// Promocode
-		CreatePromocodeUC: *createPromoUC,
-		DeletePromocodeUC: *deletePromoUC,
-		GetPromocodeUC:    *getPromoUC,
-		UpdatePromocodeUC: *updatePromoUC,
-		ApplyPromocodeUC:  *applyPromoUC,
+		CreatePromocodeUC: *built["CreatePromocodeUC"].(*usecase.CreatePromocodeUC),
+		DeletePromocodeUC: *built["DeletePromocodeUC"].(*usecase.DeletePromocodeUC),
+		GetPromocodeUC:    *built["GetPromocodeUC"].(*usecase.GetPromocodeUC),
+		UpdatePromocodeUC: *built["UpdatePromocodeUC"].(*usecase.UpdatePromocodeUC),
+		ApplyPromocodeUC:  *built["ApplyPromocodeUC"].(*usecase.ApplyPromocodeUC),
 		// Subscription plan
-		CreateSubscriptionPlanUC: *createPlanUC,
-		GetSubscriptionPlanUC:    *getPlanUC,
-		UpdateSubscriptionPlanUC: *updatePlanUC,
-		DeleteSubscriptionPlanUC: *deletePlanUC,
+		CreateSubscriptionPlanUC: *built["CreateSubscriptionPlanUC"].(*usecase.CreateSubscriptionPlanUC),
+		GetSubscriptionPlanUC:    *built["GetSubscriptionPlanUC"].(*usecase.GetSubscriptionPlanUC),
+		UpdateSubscriptionPlanUC: *built["UpdateSubscriptionPlanUC"].(*usecase.UpdateSubscriptionPlanUC),
+		DeleteSubscriptionPlanUC: *built["DeleteSubscriptionPlanUC"].(*usecase.DeleteSubscriptionPlanUC),
 		// Stats overview
-		StatsOverviewUC: *statsOverviewUC,
+		StatsOverviewUC: *built["StatsOverviewUC"].(*usecase.StatsOverviewUC),
 		// Filtering
-		GetFilteredPromocodesUC:        *getFilteredPromosUC,
-		GetFilteredSubscriptionPlansUC: *getFilteredPlansUC,
+		GetFilteredPromocodesUC:        *built["GetFilteredPromocodesUC"].(*usecase.GetFilteredPromocodesUC),
+		GetFilteredSubscriptionPlansUC: *built["GetFilteredSubscriptionPlansUC"].(*usecase.GetFilteredSubscriptionPlansUC),
 
-		CreateUserUC:           *createUserUC,
-		PurchaseSubscriptionUC: *purchaseSubscriptionUC,
-		GetUserUC:              *getUserUC,
+		CreateUserUC:           *built["CreateUserUC"].(*usecase.CreateUserUC),
+		PurchaseSubscriptionUC: *built["PurchaseSubscriptionUC"].(*usecase.PurchaseSubscriptionUC),
+		GetUserUC:              *built["GetUserUC"].(*usecase.GetUserUC),
 		// Favorites
-		AddServiceToFavoritesUC:      *addServiceToFavoritesUC,
-		DeleteServiceFromFavoritesUC: *deleteServiceFromFavoritesUC,
-		ListUserFavoritesUC:          *listUserFavoritesUC,
-		ListFavoritesByServiceUC:     *listFavoritesByServiceUC,
+		AddServiceToFavoritesUC:      *built["AddServiceToFavoritesUC"].(*usecase.AddServiceToFavoritesUC),
+		DeleteServiceFromFavoritesUC: *built["DeleteServiceFromFavoritesUC"].(*usecase.DeleteServiceFromFavoritesUC),
+		ListUserFavoritesUC:          *built["ListUserFavoritesUC"].(*usecase.ListUserFavoritesUC),
+		ListFavoritesByServiceUC:     *built["ListFavoritesByServiceUC"].(*usecase.ListFavoritesByServiceUC),
 		// Auth
-		RegisterAuthUC:   *registerAuthUC,
-		LoginUC:          *loginUC,
-		VerifyAuthCodeUC: *verifyAuthCodeUC,
-		ChangePasswordUC: *changePasswordUC,
-		RecoverAuthUC:    *recoverAuthUC,
+		RegisterAuthUC:   *built["RegisterAuthUC"].(*usecase.RegisterAuthUC),
+		LoginUC:          *built["LoginUC"].(*usecase.LoginUC),
+		VerifyAuthCodeUC: *built["VerifyAuthCodeUC"].(*usecase.VerifyAuthCodeUC),
+		ChangePasswordUC: *built["ChangePasswordUC"].(*usecase.ChangePasswordUC),
+		RecoverAuthUC:    *built["RecoverAuthUC"].(*usecase.RecoverAuthUC),
 		logger:           logger,
 	}, nil
 }
 
 func (s *SubsServer) GetSubscriptions(w http.ResponseWriter, r *http.Request, params api.GetSubscriptionsParams) {
-	userId := params.Uuid
+	userID := params.Uuid
 
-	if !checkUserAccess(r.Context(), userId) {
+	if !checkUserAccess(r.Context(), userID) {
 		utils.MakeResponse(w, http.StatusForbidden, map[string]string{
 			"message": "access denied",
 		})
 		return
 	}
 
-	dtos, err := s.GetSubsUC.SubsByUserId(r.Context(), userId)
+	dtos, err := s.GetSubsUC.SubsByUserID(r.Context(), userID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			utils.MakeResponse(w, http.StatusNotFound, map[string]string{
@@ -317,10 +236,10 @@ func (s *SubsServer) GetSubscriptions(w http.ResponseWriter, r *http.Request, pa
 	}
 
 	type subscriptionResponse struct {
-		SubId       int64   `json:"sub_id"`
+		SubID       int64   `json:"sub_id"`
 		ServiceName string  `json:"service_name"`
 		Price       int64   `json:"price"`
-		UserId      string  `json:"user_id"`
+		UserID      string  `json:"user_id"`
 		SubType     string  `json:"sub_type"`
 		StartDate   string  `json:"start_date"`
 		EndDate     *string `json:"end_date,omitempty"`
@@ -329,10 +248,10 @@ func (s *SubsServer) GetSubscriptions(w http.ResponseWriter, r *http.Request, pa
 	subs := make([]subscriptionResponse, 0, len(dtos))
 	for _, dto := range dtos {
 		resp := subscriptionResponse{
-			SubId:       int64(dto.SubId),
+			SubID:       int64(dto.SubID),
 			ServiceName: dto.ServiceName,
 			Price:       int64(dto.Price),
-			UserId:      dto.UserId.String(),
+			UserID:      dto.UserID.String(),
 			SubType:     dto.SubType,
 			StartDate:   dto.StartDate.Format("01-2006"),
 		}
@@ -403,8 +322,8 @@ func (s *SubsServer) PostSubscriptions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dto := usecase.SubscriptionDTO{
-		SubId:       0,
-		UserId:      uID,
+		SubID:       0,
+		UserID:      uID,
 		ServiceName: req.ServiceName,
 		Price:       int(req.Price),
 		SubType:     string(*req.SubType),
@@ -412,7 +331,7 @@ func (s *SubsServer) PostSubscriptions(w http.ResponseWriter, r *http.Request) {
 		EndDate:     enDate,
 	}
 
-	subId, err := s.CreateSubUC.NewSub(r.Context(), dto)
+	subID, err := s.CreateSubUC.NewSub(r.Context(), dto)
 	if err != nil {
 		utils.MakeResponse(w, http.StatusInternalServerError, map[string]string{
 			"message": "failed to create subscription: " + err.Error(),
@@ -420,7 +339,7 @@ func (s *SubsServer) PostSubscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	utils.MakeResponse(w, http.StatusCreated, map[string]string{
-		"message": fmt.Sprintf("new sub_id: %d", subId),
+		"message": fmt.Sprintf("new sub_id: %d", subID),
 	})
 }
 
@@ -510,16 +429,16 @@ func (s *SubsServer) DeleteFavorites(w http.ResponseWriter, r *http.Request) {
 	utils.MakeResponse(w, http.StatusNoContent, nil)
 }
 
-func (s *SubsServer) GetFavoritesUserUserId(w http.ResponseWriter, r *http.Request, userId types.UUID) {
+func (s *SubsServer) GetFavoritesUserUserId(w http.ResponseWriter, r *http.Request, userID types.UUID) {
 	// Проверка прав доступа: пользователь может просматривать только свои избранные
-	if !checkUserAccess(r.Context(), userId) {
+	if !checkUserAccess(r.Context(), userID) {
 		utils.MakeResponse(w, http.StatusForbidden, map[string]string{
 			"error": "access denied",
 		})
 		return
 	}
 
-	serviceIDs, err := s.ListUserFavoritesUC.List(r.Context(), userId)
+	serviceIDs, err := s.ListUserFavoritesUC.List(r.Context(), userID)
 	if err != nil {
 		s.logger.Error("failed to list user favorites", "error", err)
 		utils.MakeResponse(w, http.StatusInternalServerError, map[string]string{
@@ -599,16 +518,16 @@ func (s *SubsServer) PostUsers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *SubsServer) GetUsersUserId(w http.ResponseWriter, r *http.Request, userId types.UUID) {
+func (s *SubsServer) GetUsersUserId(w http.ResponseWriter, r *http.Request, userID types.UUID) {
 	// Проверка прав доступа: пользователь может просматривать только свои данные, админ — любые
-	if !checkUserAccess(r.Context(), userId) {
+	if !checkUserAccess(r.Context(), userID) {
 		utils.MakeResponse(w, http.StatusForbidden, map[string]string{
 			"message": "access denied",
 		})
 		return
 	}
 
-	dto, err := s.GetUserUC.UserById(r.Context(), userId)
+	dto, err := s.GetUserUC.UserByID(r.Context(), userID)
 	if err != nil {
 		if errors.Is(err, domain.ErrUserNotFound) {
 			utils.MakeResponse(w, http.StatusNotFound, map[string]string{
@@ -659,7 +578,7 @@ func (s *SubsServer) PostSubscriptionsPurchase(w http.ResponseWriter, r *http.Re
 		DurationDays: int(req.DurationDays),
 	}
 
-	subId, err := s.PurchaseSubscriptionUC.Purchase(r.Context(), dto)
+	subID, err := s.PurchaseSubscriptionUC.Purchase(r.Context(), dto)
 	if err != nil {
 		if errors.Is(err, domain.ErrInsufficientBalance) {
 			utils.MakeResponse(w, http.StatusPaymentRequired, map[string]string{
@@ -681,7 +600,7 @@ func (s *SubsServer) PostSubscriptionsPurchase(w http.ResponseWriter, r *http.Re
 	}
 
 	utils.MakeResponse(w, http.StatusOK, map[string]string{
-		"message": fmt.Sprintf("subscription purchased successfully, sub_id: %d", subId),
+		"message": fmt.Sprintf("subscription purchased successfully, sub_id: %d", subID),
 	})
 }
 
@@ -771,7 +690,7 @@ func (s *SubsServer) PutPromocodesId(w http.ResponseWriter, r *http.Request, id 
 // PostSubscriptionsIdApplyPromocode applies a promocode to a subscription
 func (s *SubsServer) PostSubscriptionsIdApplyPromocode(w http.ResponseWriter, r *http.Request, id int) {
 	// Получаем подписку, чтобы проверить права доступа
-	subDTO, err := s.GetSubUC.SubById(r.Context(), id)
+	subDTO, err := s.GetSubUC.SubByID(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			utils.MakeResponse(w, http.StatusNotFound, map[string]string{
@@ -786,7 +705,7 @@ func (s *SubsServer) PostSubscriptionsIdApplyPromocode(w http.ResponseWriter, r 
 	}
 
 	// Проверка прав доступа: пользователь может применять промокод только к своим подпискам, админ — к любым
-	if !checkUserAccess(r.Context(), subDTO.UserId) {
+	if !checkUserAccess(r.Context(), subDTO.UserID) {
 		utils.MakeResponse(w, http.StatusForbidden, map[string]string{
 			"message": "access denied",
 		})
@@ -810,31 +729,7 @@ func (s *SubsServer) PostSubscriptionsIdApplyPromocode(w http.ResponseWriter, r 
 
 	output, err := s.ApplyPromocodeUC.Apply(r.Context(), input)
 	if err != nil {
-		if errors.Is(err, domain.ErrSubscriptionNotFound) {
-			utils.MakeResponse(w, http.StatusNotFound, map[string]string{
-				"message": "subscription not found",
-			})
-			return
-		}
-		if errors.Is(err, domain.ErrPromocodeNotFound) {
-			utils.MakeResponse(w, http.StatusNotFound, map[string]string{
-				"message": "promocode not found",
-			})
-			return
-		}
-		if errors.Is(err, domain.ErrPromocodeNotActive) ||
-			errors.Is(err, domain.ErrPromocodeExpired) ||
-			errors.Is(err, domain.ErrPromocodeMaxUsesReached) ||
-			errors.Is(err, domain.ErrPromocodeNotApplicable) {
-			utils.MakeResponse(w, http.StatusBadRequest, map[string]string{
-				"message": err.Error(),
-			})
-			return
-		}
-		s.logger.Error("failed to apply promocode", "error", err)
-		utils.MakeResponse(w, http.StatusInternalServerError, map[string]string{
-			"message": "failed to apply promocode: " + err.Error(),
-		})
+		s.writeApplyPromocodeError(w, err)
 		return
 	}
 
@@ -843,6 +738,32 @@ func (s *SubsServer) PostSubscriptionsIdApplyPromocode(w http.ResponseWriter, r 
 		"discount_applied": output.DiscountApplied,
 		"new_price":        output.NewPrice,
 	})
+}
+
+// writeApplyPromocodeError маппит ошибки юзкейса ApplyPromocode в HTTP-ответ (ЛР №7).
+func (s *SubsServer) writeApplyPromocodeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domain.ErrSubscriptionNotFound):
+		utils.MakeResponse(w, http.StatusNotFound, map[string]string{
+			"message": "subscription not found",
+		})
+	case errors.Is(err, domain.ErrPromocodeNotFound):
+		utils.MakeResponse(w, http.StatusNotFound, map[string]string{
+			"message": "promocode not found",
+		})
+	case errors.Is(err, domain.ErrPromocodeNotActive),
+		errors.Is(err, domain.ErrPromocodeExpired),
+		errors.Is(err, domain.ErrPromocodeMaxUsesReached),
+		errors.Is(err, domain.ErrPromocodeNotApplicable):
+		utils.MakeResponse(w, http.StatusBadRequest, map[string]string{
+			"message": err.Error(),
+		})
+	default:
+		s.logger.Error("failed to apply promocode", "error", err)
+		utils.MakeResponse(w, http.StatusInternalServerError, map[string]string{
+			"message": "failed to apply promocode: " + err.Error(),
+		})
+	}
 }
 
 // GetStatsOverview returns system overview statistics
@@ -895,7 +816,7 @@ func (s *SubsServer) GetStatsOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *SubsServer) GetSubscriptionsId(w http.ResponseWriter, r *http.Request, id int) {
-	dto, err := s.GetSubUC.SubById(r.Context(), id)
+	dto, err := s.GetSubUC.SubByID(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			utils.MakeResponse(w, http.StatusNotFound, map[string]string{
@@ -910,7 +831,7 @@ func (s *SubsServer) GetSubscriptionsId(w http.ResponseWriter, r *http.Request, 
 	}
 
 	// Проверка прав доступа: пользователь может просматривать только свои подписки, админ — любые
-	if !checkUserAccess(r.Context(), dto.UserId) {
+	if !checkUserAccess(r.Context(), dto.UserID) {
 		utils.MakeResponse(w, http.StatusForbidden, map[string]string{
 			"message": "access denied",
 		})
@@ -920,7 +841,7 @@ func (s *SubsServer) GetSubscriptionsId(w http.ResponseWriter, r *http.Request, 
 	sub := api.Subscription{
 		ServiceName: dto.ServiceName,
 		Price:       int64(dto.Price),
-		UserId:      dto.UserId,
+		UserId:      dto.UserID,
 		SubType:     (*api.SubscriptionType)(&dto.SubType),
 		StartDate:   dto.StartDate.Format("01-2006"),
 	}
@@ -980,8 +901,8 @@ func (s *SubsServer) PutSubscriptionsId(w http.ResponseWriter, r *http.Request, 
 	}
 
 	dto := usecase.SubscriptionDTO{
-		SubId:       0,
-		UserId:      uID,
+		SubID:       0,
+		UserID:      uID,
 		ServiceName: req.ServiceName,
 		Price:       int(req.Price),
 		SubType:     string(*req.SubType),
@@ -1008,6 +929,41 @@ func (s *SubsServer) PutSubscriptionsId(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
+// resolveTotalCostsUser проверяет права на запрос общей стоимости (ЛР №7):
+// пользователь — только свои данные, запрос без UserID (общий) — только админ.
+// Возвращает (userID, http-код, сообщение); код 0 — доступ разрешён.
+func resolveTotalCostsUser(ctx context.Context, filterUserID *uuid.UUID) (uuid.UUID, int, string) {
+	if filterUserID == nil {
+		// Если фильтр не содержит UserID, то запрос общий — разрешаем только администратору
+		if !checkAdminAccess(ctx) {
+			return uuid.Nil, http.StatusForbidden, "access denied"
+		}
+		return uuid.Nil, 0, ""
+	}
+	// Пользователь может запрашивать только свои данные
+	if !checkUserAccess(ctx, *filterUserID) {
+		return *filterUserID, http.StatusForbidden, "access denied"
+	}
+	return *filterUserID, 0, ""
+}
+
+// parseTotalCostsDates парсит период статистики: начальная дата обязательна,
+// конечная — опциональна (по умолчанию «сейчас»). Возвращает (даты, код, сообщение).
+func parseTotalCostsDates(startRaw string, endRaw *string) (time.Time, time.Time, int, string) {
+	startDate, err := time.Parse("01-2006", startRaw)
+	if err != nil {
+		return time.Time{}, time.Time{}, http.StatusBadRequest, "invalid start date: " + err.Error()
+	}
+	endDate := time.Now()
+	if endRaw != nil {
+		endDate, err = time.Parse("01-2006", *endRaw)
+		if err != nil {
+			return time.Time{}, time.Time{}, http.StatusBadRequest, "invalid end date: " + err.Error()
+		}
+	}
+	return startDate, endDate, 0, ""
+}
+
 func (s *SubsServer) PostTotalCosts(w http.ResponseWriter, r *http.Request) {
 	var req api.PostTotalCostsJSONRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -1017,44 +973,17 @@ func (s *SubsServer) PostTotalCosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Проверка прав доступа
-	var userId uuid.UUID
-	if req.Filter.UserId != nil {
-		userId = *req.Filter.UserId
-		// Пользователь может запрашивать только свои данные
-		if !checkUserAccess(r.Context(), userId) {
-			utils.MakeResponse(w, http.StatusForbidden, map[string]string{
-				"message": "access denied",
-			})
-			return
-		}
-	} else {
-		// Если фильтр не содержит UserId, то запрос общий — разрешаем только администратору
-		if !checkAdminAccess(r.Context()) {
-			utils.MakeResponse(w, http.StatusForbidden, map[string]string{
-				"message": "access denied",
-			})
-			return
-		}
-	}
-
-	startDate, err := time.Parse("01-2006", req.StartDate)
-	if err != nil {
-		utils.MakeResponse(w, http.StatusBadRequest, map[string]string{
-			"message": "invalid start date: " + err.Error(),
-		})
+	// Проверка прав доступа и парсинг дат — в хелперах (ЛР №7)
+	userID, code, msg := resolveTotalCostsUser(r.Context(), req.Filter.UserId)
+	if code != 0 {
+		utils.MakeResponse(w, code, map[string]string{"message": msg})
 		return
 	}
 
-	endDate := time.Now()
-	if req.EndDate != nil {
-		endDate, err = time.Parse("01-2006", *req.EndDate)
-		if err != nil {
-			utils.MakeResponse(w, http.StatusBadRequest, map[string]string{
-				"message": "invalid end date: " + err.Error(),
-			})
-			return
-		}
+	startDate, endDate, code, msg := parseTotalCostsDates(req.StartDate, req.EndDate)
+	if code != 0 {
+		utils.MakeResponse(w, code, map[string]string{"message": msg})
+		return
 	}
 
 	var subType string
@@ -1065,7 +994,7 @@ func (s *SubsServer) PostTotalCosts(w http.ResponseWriter, r *http.Request) {
 	dto := usecase.SubsFilterDTO{
 		StartDate:   startDate,
 		EndDate:     endDate,
-		UserID:      userId,
+		UserID:      userID,
 		ServiceName: req.Filter.ServiceName,
 		SubType:     subType,
 	}
@@ -1085,16 +1014,16 @@ func (s *SubsServer) PostTotalCosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Extract sub IDs
-	int64SubIds := make([]int64, len(subs))
+	int64SubIDs := make([]int64, len(subs))
 	subscriptions := make([]map[string]any, len(subs))
 	for i, sub := range subs {
-		int64SubIds[i] = int64(sub.SubId)
+		int64SubIDs[i] = int64(sub.SubID)
 		// Calculate duration months and total cost for period (simplified)
 		durationMonths := 0
 		totalCostForPeriod := 0
 		// TODO: implement proper calculation
 		subscriptions[i] = map[string]any{
-			"sub_id":                int64(sub.SubId),
+			"sub_id":                int64(sub.SubID),
 			"service_name":          sub.ServiceName,
 			"price":                 int64(sub.Price),
 			"user_id":               sub.UserID,
@@ -1108,7 +1037,7 @@ func (s *SubsServer) PostTotalCosts(w http.ResponseWriter, r *http.Request) {
 
 	response := map[string]any{
 		"total_sum":     int64(sum),
-		"sub_ids":       int64SubIds,
+		"sub_ids":       int64SubIDs,
 		"subscriptions": subscriptions,
 	}
 	utils.MakeResponse(w, http.StatusOK, response)
@@ -1191,16 +1120,7 @@ func (s *SubsServer) GetPromocodes(w http.ResponseWriter, r *http.Request, param
 
 	// Преобразовать параметры API в фильтр юзкейса
 	filter := usecase.PromocodeFilter{}
-
-	if params.ServiceId != nil {
-		filter.ServiceID = params.ServiceId
-	}
-	if params.PlanId != nil {
-		filter.PlanID = params.PlanId
-	}
-	if params.SubId != nil {
-		filter.SubID = params.SubId
-	}
+	applyPromocodeSimpleFilters(params, &filter)
 	if params.Status != nil {
 		status, err := domain.NewPromocodeStatus(string(*params.Status))
 		if err != nil {
@@ -1237,6 +1157,19 @@ func (s *SubsServer) GetPromocodes(w http.ResponseWriter, r *http.Request, param
 	}
 
 	utils.MakeResponse(w, http.StatusOK, promocodes)
+}
+
+// applyPromocodeSimpleFilters копирует простые nullable-параметры API в фильтр юзкейса.
+// Выделено в хелпер, чтобы не раздувать цикломатическую сложность хендлера (ЛР №7).
+func applyPromocodeSimpleFilters(params api.GetPromocodesParams, f *usecase.PromocodeFilter) {
+	f.ServiceID = params.ServiceId
+	f.PlanID = params.PlanId
+	f.SubID = params.SubId
+	f.DiscountMin = params.DiscountMin
+	f.DiscountMax = params.DiscountMax
+	f.ExpiresBefore = params.ExpiresBefore
+	f.ExpiresAfter = params.ExpiresAfter
+	f.CodeContains = params.CodeContains
 }
 
 func (s *SubsServer) GetPromocodesId(w http.ResponseWriter, r *http.Request, id int) {

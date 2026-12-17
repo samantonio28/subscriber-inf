@@ -8,9 +8,9 @@ import (
 	context "context"
 	reflect "reflect"
 
-	gomock "go.uber.org/mock/gomock"
 	uuid "github.com/google/uuid"
 	domain "github.com/samantonio28/subscriber-inf/internal/domain"
+	gomock "go.uber.org/mock/gomock"
 )
 
 // MockSubscriptionRepository is a mock of SubscriptionRepository interface.
@@ -37,17 +37,17 @@ func (m *MockSubscriptionRepository) EXPECT() *MockSubscriptionRepositoryMockRec
 }
 
 // DeleteSub mocks base method.
-func (m *MockSubscriptionRepository) DeleteSub(ctx context.Context, subId domain.SubID) error {
+func (m *MockSubscriptionRepository) DeleteSub(ctx context.Context, subID domain.SubID) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteSub", ctx, subId)
+	ret := m.ctrl.Call(m, "DeleteSub", ctx, subID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteSub indicates an expected call of DeleteSub.
-func (mr *MockSubscriptionRepositoryMockRecorder) DeleteSub(ctx, subId interface{}) *gomock.Call {
+func (mr *MockSubscriptionRepositoryMockRecorder) DeleteSub(ctx, subID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteSub", reflect.TypeOf((*MockSubscriptionRepository)(nil).DeleteSub), ctx, subId)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteSub", reflect.TypeOf((*MockSubscriptionRepository)(nil).DeleteSub), ctx, subID)
 }
 
 // StoreSub mocks base method.
@@ -66,18 +66,18 @@ func (mr *MockSubscriptionRepositoryMockRecorder) StoreSub(ctx, sub interface{})
 }
 
 // Sub mocks base method.
-func (m *MockSubscriptionRepository) Sub(ctx context.Context, subId domain.SubID) (domain.Subscription, error) {
+func (m *MockSubscriptionRepository) Sub(ctx context.Context, subID domain.SubID) (domain.Subscription, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Sub", ctx, subId)
+	ret := m.ctrl.Call(m, "Sub", ctx, subID)
 	ret0, _ := ret[0].(domain.Subscription)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Sub indicates an expected call of Sub.
-func (mr *MockSubscriptionRepositoryMockRecorder) Sub(ctx, subId interface{}) *gomock.Call {
+func (mr *MockSubscriptionRepositoryMockRecorder) Sub(ctx, subID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Sub", reflect.TypeOf((*MockSubscriptionRepository)(nil).Sub), ctx, subId)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Sub", reflect.TypeOf((*MockSubscriptionRepository)(nil).Sub), ctx, subID)
 }
 
 // SubsTotalCosts mocks base method.
@@ -111,16 +111,16 @@ func (mr *MockSubscriptionRepositoryMockRecorder) UpdateSub(ctx, sub interface{}
 }
 
 // UserSubs mocks base method.
-func (m *MockSubscriptionRepository) UserSubs(ctx context.Context, userId uuid.UUID) ([]domain.Subscription, error) {
+func (m *MockSubscriptionRepository) UserSubs(ctx context.Context, userID uuid.UUID) ([]domain.Subscription, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UserSubs", ctx, userId)
+	ret := m.ctrl.Call(m, "UserSubs", ctx, userID)
 	ret0, _ := ret[0].([]domain.Subscription)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // UserSubs indicates an expected call of UserSubs.
-func (mr *MockSubscriptionRepositoryMockRecorder) UserSubs(ctx, userId interface{}) *gomock.Call {
+func (mr *MockSubscriptionRepositoryMockRecorder) UserSubs(ctx, userID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UserSubs", reflect.TypeOf((*MockSubscriptionRepository)(nil).UserSubs), ctx, userId)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UserSubs", reflect.TypeOf((*MockSubscriptionRepository)(nil).UserSubs), ctx, userID)
 }

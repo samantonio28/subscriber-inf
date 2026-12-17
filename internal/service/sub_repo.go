@@ -1,3 +1,5 @@
+// Package service — реализация репозиториев и внешних сервисов
+// (PostgreSQL, Redis, SMTP) поверх интерфейсов доменного слоя.
 package service
 
 import (
@@ -27,7 +29,7 @@ func NewSubRepo(p PgPool) (domain.SubscriptionRepository, error) {
 }
 
 const (
-	GetSubById = `
+	GetSubByID = `
 SELECT s.sub_id, s.user_id, s.plan_id, s.promocode_id, s.price, s.sub_type, s.start_date, s.end_date,
        sv.service_name
 FROM subscriptions s
@@ -35,10 +37,10 @@ LEFT JOIN subscription_plans sp ON s.plan_id = sp.plan_id
 LEFT JOIN services sv ON sp.service_id = sv.service_id
 WHERE s.sub_id = $1;
 `
-	GetServiceNameById = `
+	GetServiceNameByID = `
 SELECT service_name FROM services WHERE service_id = $1;
 `
-	GetSubByUserId = `
+	GetSubByUserID = `
 SELECT sub_id FROM subscriptions WHERE user_id = $1;
 `
 	PutServiceName = `
@@ -76,7 +78,7 @@ ORDER BY
 `
 )
 
-func (s *SubRepo) Sub(ctx context.Context, subId domain.SubID) (domain.Subscription, error) {
+func (s *SubRepo) Sub(ctx context.Context, subID domain.SubID) (domain.Subscription, error) {
 	tx, err := s.p.Begin(ctx)
 	if err != nil {
 		return domain.Subscription{}, fmt.Errorf("failed to begin transaction: %w", err)
@@ -91,8 +93,8 @@ func (s *SubRepo) Sub(ctx context.Context, subId domain.SubID) (domain.Subscript
 	var subType string
 	var enDate pgtype.Date
 	var promocodeID pgtype.Int4
-	if err := tx.QueryRow(ctx, GetSubById, int(subId)).Scan(
-		&sub.SubId,
+	if err := tx.QueryRow(ctx, GetSubByID, int(subID)).Scan(
+		&sub.SubID,
 		&sub.UserID,
 		&sub.PlanID,
 		&promocodeID,
@@ -104,11 +106,11 @@ func (s *SubRepo) Sub(ctx context.Context, subId domain.SubID) (domain.Subscript
 	); err != nil {
 		return domain.Subscription{}, err
 	}
-	if s, err := domain.NewSubscriptionType(subType); err != nil {
+	subtype, err := domain.NewSubscriptionType(subType)
+	if err != nil {
 		return domain.Subscription{}, err
-	} else {
-		sub.SubType = *s
 	}
+	sub.SubType = *subtype
 
 	if enDate.Valid {
 		sub.EndDate = enDate.Time
@@ -125,21 +127,21 @@ func (s *SubRepo) Sub(ctx context.Context, subId domain.SubID) (domain.Subscript
 	return sub, nil
 }
 
-func (s *SubRepo) UserSubs(ctx context.Context, userId uuid.UUID) ([]domain.Subscription, error) {
+func (s *SubRepo) UserSubs(ctx context.Context, userID uuid.UUID) ([]domain.Subscription, error) {
 	res := make([]domain.Subscription, 0, 1)
-	rows, err := s.p.Query(ctx, GetSubByUserId, userId)
+	rows, err := s.p.Query(ctx, GetSubByUserID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("query failed: %w", err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var subId int
-		if err := rows.Scan(&subId); err != nil {
+		var subID int
+		if err := rows.Scan(&subID); err != nil {
 			return nil, err
 		}
 
-		sub, err := s.Sub(ctx, domain.SubID(subId))
+		sub, err := s.Sub(ctx, domain.SubID(subID))
 		if err != nil {
 			return nil, err
 		}
@@ -162,7 +164,7 @@ func (s *SubRepo) StoreSub(ctx context.Context, sub domain.Subscription) (domain
 		}
 	}()
 
-	var subId int
+	var subID int
 	var enDateOrNil any = sub.EndDate
 	if sub.EndDate.IsZero() {
 		enDateOrNil = nil
@@ -171,14 +173,14 @@ func (s *SubRepo) StoreSub(ctx context.Context, sub domain.Subscription) (domain
 	if sub.PromocodeID == nil {
 		promoIDOrNil = nil
 	}
-	if err := tx.QueryRow(ctx, PutSub, sub.UserID, sub.PlanID, promoIDOrNil, sub.Price, sub.SubType.String(), sub.StartDate, enDateOrNil).Scan(&subId); err != nil {
+	if err := tx.QueryRow(ctx, PutSub, sub.UserID, sub.PlanID, promoIDOrNil, sub.Price, sub.SubType.String(), sub.StartDate, enDateOrNil).Scan(&subID); err != nil {
 		return 0, fmt.Errorf("failed to insert sub: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("failed to commit transaction: %w", err)
 	}
-	return domain.SubID(subId), nil
+	return domain.SubID(subID), nil
 }
 
 func (s *SubRepo) UpdateSub(ctx context.Context, sub domain.Subscription) error {
@@ -192,74 +194,21 @@ func (s *SubRepo) UpdateSub(ctx context.Context, sub domain.Subscription) error 
 		}
 	}()
 
-	subToCheck, err := s.Sub(ctx, sub.SubId)
+	subToCheck, err := s.Sub(ctx, sub.SubID)
 	if err != nil {
 		return fmt.Errorf("sub does not exist: %w", err)
 	}
-	if sub.UserID == uuid.Nil {
-		return fmt.Errorf("bad data: user_id cannot be nil")
-	}
-	if sub.UserID != subToCheck.UserID {
-		return fmt.Errorf("bad data: user_id cannot be changed")
+	if err := validateSubUpdate(sub, subToCheck); err != nil {
+		return err
 	}
 
-	query := `UPDATE subscriptions SET`
-	args := []any{}
-	argPos := 1
-
-	if sub.PlanID != 0 {
-		query += fmt.Sprintf(" plan_id = $%d,", argPos)
-		args = append(args, sub.PlanID)
-		argPos++
+	query, args, argPos, err := buildUpdateSet(sub, subToCheck)
+	if err != nil {
+		return err
 	}
-
-	if sub.PromocodeID != nil {
-		query += fmt.Sprintf(" promocode_id = $%d,", argPos)
-		args = append(args, *sub.PromocodeID)
-		argPos++
-	}
-
-	if sub.Price > 0 {
-		query += fmt.Sprintf(" price = $%d,", argPos)
-		args = append(args, sub.Price)
-		argPos++
-	}
-
-	if subtype, err := domain.NewSubscriptionType(sub.SubType.String()); err == nil {
-		query += fmt.Sprintf(" sub_type = $%d,", argPos)
-		args = append(args, subtype.String())
-		argPos++
-	}
-
-	if !sub.StartDate.IsZero() {
-		if sub.StartDate.Day() != 1 {
-			return fmt.Errorf("bad data: day must be 1st (start)")
-		}
-		query += fmt.Sprintf(" start_date = $%d,", argPos)
-		args = append(args, sub.StartDate)
-		argPos++
-	}
-
-	if !sub.EndDate.IsZero() {
-		if sub.EndDate.Day() != 1 {
-			return fmt.Errorf("bad data: day must be 1st (end)")
-		}
-		if !sub.StartDate.IsZero() && sub.EndDate.Before(sub.StartDate) ||
-			sub.StartDate.IsZero() && sub.EndDate.Before(subToCheck.StartDate) {
-			return fmt.Errorf("bad data: end date must be after start date")
-		}
-		query += fmt.Sprintf(" end_date = $%d,", argPos)
-		args = append(args, sub.EndDate)
-		argPos++
-	}
-
-	if argPos == 1 {
-		return fmt.Errorf("no arguments to update")
-	}
-	query = strings.TrimSuffix(query, ",")
 
 	query += fmt.Sprintf(" WHERE sub_id = $%d", argPos)
-	args = append(args, int(sub.SubId))
+	args = append(args, int(sub.SubID))
 
 	_, err = tx.Exec(ctx, query, args...)
 	if err != nil {
@@ -272,8 +221,86 @@ func (s *SubRepo) UpdateSub(ctx context.Context, sub domain.Subscription) error 
 	return nil
 }
 
-func (s *SubRepo) DeleteSub(ctx context.Context, subId domain.SubID) error {
-	res, err := s.p.Exec(ctx, DeleteSub, int(subId))
+// validateSubUpdate проверяет инварианты частичного обновления подписки (ЛР №7:
+// валидация вынесена из UpdateSub, чтобы не расти его цикломатическая сложность).
+func validateSubUpdate(sub, subToCheck domain.Subscription) error {
+	if sub.UserID == uuid.Nil {
+		return fmt.Errorf("bad data: user_id cannot be nil")
+	}
+	if sub.UserID != subToCheck.UserID {
+		return fmt.Errorf("bad data: user_id cannot be changed")
+	}
+	if !sub.StartDate.IsZero() && sub.StartDate.Day() != 1 {
+		return fmt.Errorf("bad data: day must be 1st (start)")
+	}
+	return validateSubUpdateDates(sub, subToCheck)
+}
+
+// validateSubUpdateDates проверяет корректность дат обновления (ЛР №7).
+func validateSubUpdateDates(sub, subToCheck domain.Subscription) error {
+	if sub.EndDate.IsZero() {
+		return nil
+	}
+	if sub.EndDate.Day() != 1 {
+		return fmt.Errorf("bad data: day must be 1st (end)")
+	}
+	if !sub.StartDate.IsZero() && sub.EndDate.Before(sub.StartDate) ||
+		sub.StartDate.IsZero() && sub.EndDate.Before(subToCheck.StartDate) {
+		return fmt.Errorf("bad data: end date must be after start date")
+	}
+	return nil
+}
+
+// buildUpdateSet собирает динамический SET-список UPDATE только из
+// непустых полей подписки. Возвращает (query, args, следующая позиция плейсхолдера).
+// Выделено из UpdateSub (ЛР №7).
+func buildUpdateSet(sub, subToCheck domain.Subscription) (string, []any, int, error) {
+	query := `UPDATE subscriptions SET`
+	args := []any{}
+	argPos := 1
+
+	type field struct {
+		set   bool
+		name  string
+		value any
+	}
+	fields := []field{
+		{sub.PlanID != 0, " plan_id = $%d,", sub.PlanID},
+		{sub.Price > 0, " price = $%d,", sub.Price},
+	}
+	// *sub.PromocodeID нельзя вычислять в литерале выше: разыменование при nil — паника
+	if sub.PromocodeID != nil {
+		fields = append(fields, field{true, " promocode_id = $%d,", *sub.PromocodeID})
+	}
+	// sub_type добавляется, только если значение разбирается в валидный тип
+	if subtype, err := domain.NewSubscriptionType(sub.SubType.String()); err == nil {
+		fields = append(fields, field{true, " sub_type = $%d,", subtype.String()})
+	}
+	if !sub.StartDate.IsZero() {
+		fields = append(fields, field{true, " start_date = $%d,", sub.StartDate})
+	}
+	if !sub.EndDate.IsZero() {
+		fields = append(fields, field{true, " end_date = $%d,", sub.EndDate})
+	}
+
+	for _, f := range fields {
+		if !f.set {
+			continue
+		}
+		query += fmt.Sprintf(f.name, argPos)
+		args = append(args, f.value)
+		argPos++
+	}
+
+	if argPos == 1 {
+		return "", nil, 0, fmt.Errorf("no arguments to update")
+	}
+	query = strings.TrimSuffix(query, ",")
+	return query, args, argPos, nil
+}
+
+func (s *SubRepo) DeleteSub(ctx context.Context, subID domain.SubID) error {
+	res, err := s.p.Exec(ctx, DeleteSub, int(subID))
 	if err != nil {
 		return err
 	}
@@ -309,33 +336,46 @@ func (s *SubRepo) subsTotalCostsBackend(ctx context.Context, filter domain.SubsF
 		filter.EndDate = time.Date(time.Now().Year(), time.Now().Month(), 1, 0, 0, 0, 0, time.UTC)
 	}
 
+	// Фильтрация и расчёт периода вынесены в costForPeriod (ЛР №7)
 	sumCost := 0
 	subs := make([]domain.Subscription, 0, len(allSubs))
-
 	for _, sub := range allSubs {
-		if filter.SubType.String() != "" && sub.SubType != filter.SubType {
+		cost, ok := costForPeriod(sub, filter)
+		if !ok {
 			continue
 		}
-		if sub.ServiceName != filter.ServiceName {
-			continue
-		}
-		st := sub.StartDate
-		en := sub.EndDate
-		if st.Before(filter.StartDate) {
-			st = filter.StartDate
-		}
-		if en.IsZero() || filter.EndDate.Before(en) {
-			en = filter.EndDate
-		}
-
-		months := utils.MonthToInt(en.Month()) - utils.MonthToInt(st.Month()) + 12*(en.Year()-st.Year())
-		if months < 0 {
-			continue
-		}
-		sumCost += sub.Price * months
+		sumCost += cost
 		subs = append(subs, sub)
 	}
 	return sumCost, subs, nil
+}
+
+// costForPeriod считает стоимость подписки за пересечение с фильтром.
+// Возвращает (стоимость, true), если подписка проходит фильтр, иначе (0, false).
+// Выделено из subsTotalCostsBackend, чтобы не расти его CCN (ЛР №7).
+func costForPeriod(sub domain.Subscription, filter domain.SubsFilter) (int, bool) {
+	if sub.ServiceName != filter.ServiceName ||
+		filter.SubType.String() != "" && sub.SubType != filter.SubType {
+		return 0, false
+	}
+	months := monthsOverlapped(sub, filter)
+	if months < 0 {
+		return 0, false
+	}
+	return sub.Price * months, true
+}
+
+// monthsOverlapped возвращает число месяцев пересечения подписки с периодом фильтра.
+func monthsOverlapped(sub domain.Subscription, filter domain.SubsFilter) int {
+	st := sub.StartDate
+	en := sub.EndDate
+	if st.Before(filter.StartDate) {
+		st = filter.StartDate
+	}
+	if en.IsZero() || filter.EndDate.Before(en) {
+		en = filter.EndDate
+	}
+	return utils.MonthToInt(en.Month()) - utils.MonthToInt(st.Month()) + 12*(en.Year()-st.Year())
 }
 
 func (s *SubRepo) subsTotalCostsDB(_ context.Context, _ domain.SubsFilter) (int, []domain.Subscription, error) {

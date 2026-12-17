@@ -22,13 +22,13 @@ func NewDeleteSubUC(subR domain.SubscriptionRepository, logger logger.Logger) (*
 	return &DeleteSubUC{subR: subR, logger: logger}, nil
 }
 
-func (u *DeleteSubUC) DeleteSub(ctx context.Context, subId int) error {
-	u.logger.Debug("deleting subscription", "subId", subId)
-	err := u.subR.DeleteSub(ctx, domain.SubID(subId))
+func (u *DeleteSubUC) DeleteSub(ctx context.Context, subID int) error {
+	u.logger.Debug("deleting subscription", "subID", subID)
+	err := u.subR.DeleteSub(ctx, domain.SubID(subID))
 	if err != nil {
-		u.logger.Error("failed to delete subscription", "subId", subId, "error", err)
+		u.logger.Error("failed to delete subscription", "subID", subID, "error", err)
 		return err
 	}
-	u.logger.Info("subscription deleted successfully", "subId", subId)
+	u.logger.Info("subscription deleted successfully", "subID", subID)
 	return nil
 }

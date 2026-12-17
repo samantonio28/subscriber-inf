@@ -1,11 +1,13 @@
 package delivery
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/samantonio28/subscriber-inf/internal/api"
+	"github.com/samantonio28/subscriber-inf/internal/domain"
 	"github.com/samantonio28/subscriber-inf/internal/logger"
 	"github.com/samantonio28/subscriber-inf/internal/redis"
 	"github.com/samantonio28/subscriber-inf/internal/service"
@@ -21,50 +23,42 @@ import (
 // (отдельные инстансы PostgreSQL/Redis из docker-compose.test.yml), а не на
 // продакшн-конфиг.
 func BuildHandler(pool *pgxpool.Pool, redisClient *redis.Client, lg *logger.LogrusLogger) (http.Handler, error) {
-	repo, err := service.NewSubRepo(pool)
-	if err != nil {
-		return nil, err
+	// Репозитории и кэши создаются по одному шаблону: конструктор + проверка ошибки.
+	// Список «имя → конструктор» прогоняется через цикл, что держит цикломатическую
+	// сложность функции константой независимо от числа зависимостей (ЛР №7).
+	type namedDep struct {
+		name string
+		make func() (any, error)
+	}
+	deps := []namedDep{
+		{"SubRepo", func() (any, error) { return service.NewSubRepo(pool) }},
+		{"PromocodeRepo", func() (any, error) { return service.NewPromocodeRepo(pool) }},
+		{"SubscriptionPlanRepo", func() (any, error) { return service.NewSubscriptionPlanRepo(pool) }},
+		{"UserRepo", func() (any, error) { return service.NewUserRepo(pool) }},
+		{"PaymentRepo", func() (any, error) { return service.NewPaymentRepo(pool) }},
+		{"UserServiceRepo", func() (any, error) { return service.NewUserServiceRepo(pool) }},
+		{"StatsService", func() (any, error) { return service.NewStatsService(pool, redisClient) }},
+		{"SubscriptionPlanCache", func() (any, error) { return serviceredis.NewSubscriptionPlanCache(redisClient) }},
+		{"PromocodeCache", func() (any, error) { return serviceredis.NewPromocodeCache(redisClient) }},
+	}
+	built := make(map[string]any, len(deps))
+	for _, d := range deps {
+		v, err := d.make()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create %s: %w", d.name, err)
+		}
+		built[d.name] = v
 	}
 
-	promoRepo, err := service.NewPromocodeRepo(pool)
-	if err != nil {
-		return nil, err
-	}
-
-	planRepo, err := service.NewSubscriptionPlanRepo(pool)
-	if err != nil {
-		return nil, err
-	}
-
-	userRepo, err := service.NewUserRepo(pool)
-	if err != nil {
-		return nil, err
-	}
-
-	paymentRepo, err := service.NewPaymentRepo(pool)
-	if err != nil {
-		return nil, err
-	}
-
-	userServiceRepo, err := service.NewUserServiceRepo(pool)
-	if err != nil {
-		return nil, err
-	}
-
-	statsService, err := service.NewStatsService(pool, redisClient)
-	if err != nil {
-		return nil, err
-	}
-
-	planCache, err := serviceredis.NewSubscriptionPlanCache(redisClient)
-	if err != nil {
-		return nil, err
-	}
-
-	promoCache, err := serviceredis.NewPromocodeCache(redisClient)
-	if err != nil {
-		return nil, err
-	}
+	repo := built["SubRepo"].(domain.SubscriptionRepository)
+	promoRepo := built["PromocodeRepo"].(domain.PromocodeRepository)
+	planRepo := built["SubscriptionPlanRepo"].(domain.SubscriptionPlanRepository)
+	userRepo := built["UserRepo"].(domain.UserRepository)
+	paymentRepo := built["PaymentRepo"].(domain.PaymentRepository)
+	userServiceRepo := built["UserServiceRepo"].(domain.UserServiceRepository)
+	statsService := built["StatsService"].(*service.StatsService)
+	planCache := built["SubscriptionPlanCache"].(*serviceredis.SubscriptionPlanCache)
+	promoCache := built["PromocodeCache"].(*serviceredis.PromocodeCache)
 
 	serverImpl, err := NewSubsServer(repo, promoRepo, planRepo, planCache, promoCache, statsService, userRepo, paymentRepo, userServiceRepo, redisClient, lg)
 	if err != nil {
