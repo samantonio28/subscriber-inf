@@ -32,6 +32,11 @@ jobs:
   static-analysis:
     name: "Static analysis: code style + CCN<=10 + Halstead"
     runs-on: ubuntu-latest
+    # workflow-level GOPATH=/go предназначен для container-джоб (root внутри
+    # контейнера); на hosted-раннере /go недоступен на запись — используем
+    # домашний путь (ЛР №7)
+    env:
+      GOPATH: /home/runner/go
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
