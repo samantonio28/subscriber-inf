@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	loggerpkg "github.com/samantonio28/subscriber-inf/internal/logger"
+	"github.com/sirupsen/logrus"
 )
 
 func AccessLogMiddleware(logger loggerpkg.Logger) mux.MiddlewareFunc {
@@ -39,7 +40,9 @@ func AccessLogMiddleware(logger loggerpkg.Logger) mux.MiddlewareFunc {
 				fields["proto"] = r.Proto
 				fields["host"] = r.Host
 			}
-			logger.WithFields(fields).Logger.Info("request completed")
+			// Entry — именованный тип *logrus.Entry, поэтому приведение:
+			// вызываем .Info на самой Entry, чтобы поля попали в запись.
+			(*logrus.Entry)(logger.WithFields(fields)).Info("request completed")
 		})
 	}
 }
