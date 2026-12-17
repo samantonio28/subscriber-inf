@@ -51,9 +51,12 @@ jobs:
       - name: "go vet"
         run: go vet ./...
       - name: "golangci-lint (code style + cyclop <= 10)"
-        uses: golangci/golangci-lint-action@v6
-        with:
-          version: latest
+        # собираем из исходников тем же Go, что и проект: релизные бинарники
+        # golangci-lint собраны более старым Go и отказываются работать,
+        # если модуль таргетит более новую версию (can't load config)
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.3.1
+          golangci-lint run
       - name: "Цикломатическая сложность (gocyclo, максимум 10)"
         run: |
           go install github.com/fzipp/gocyclo/cmd/gocyclo@latest
