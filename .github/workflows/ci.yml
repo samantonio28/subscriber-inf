@@ -26,6 +26,62 @@ env:
 
 jobs:
   # ============================================================================
+  # 0. Статический анализ (ЛР №7): выполняется ДО всех тестов и сборок.
+  #    Провал любой проверки = красный пайплайн до запуска тестов.
+  # ============================================================================
+  static-analysis:
+    name: "Static analysis: code style + CCN<=10 + Halstead"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: "Кодогенерация OpenAPI (internal/api в .gitignore)"
+        run: go generate
+      - name: "gofmt (форматирование)"
+        run: |
+          out=$(gofmt -l internal pkg cmd tools scripts)
+          if [ -n "$out" ]; then echo "gofmt: не отформатированы:"; echo "$out"; exit 1; fi
+      - name: "go vet"
+        run: go vet ./...
+      - name: "golangci-lint (code style + cyclop <= 10)"
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+      - name: "Цикломатическая сложность (gocyclo, максимум 10)"
+        run: |
+          go install github.com/fzipp/gocyclo/cmd/gocyclo@latest
+          out=$(gocyclo -over 10 internal pkg cmd | grep -vE '_test\.go|\.gen\.go|openapi_client_gen|generated/' || true)
+          if [ -n "$out" ]; then echo "CCN > 10:"; echo "$out"; exit 1; fi
+      - name: "Холстед + CCN (lizard, максимум 10)"
+        run: |
+          pip install lizard
+          python3 -m lizard -l go -C 10 \
+            --exclude '*openapi_api.gen.go' \
+            --exclude '*openapi_client_gen.go' \
+            --exclude '*_test.go' \
+            --exclude '*generated/*' \
+            --exclude '*scripts/*' \
+            --exclude '*tools/*' \
+            internal pkg cmd
+      - name: "Сводка метрик (артефакт)"
+        if: always()
+        run: |
+          mkdir -p metrics
+          python3 -m lizard -l go -X cyclomatic_complexity \
+            --exclude '*openapi_api.gen.go' --exclude '*openapi_client_gen.go' \
+            --exclude '*_test.go' --exclude '*generated/*' \
+            --exclude '*scripts/*' --exclude '*tools/*' \
+            internal pkg cmd > metrics/halstead.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: halstead-metrics
+          path: metrics/
+          if-no-files-found: ignore
+
+  # ============================================================================
   # 1. Сборка трёх docker-образов (сервис, postgres, тестовый контейнер)
   # ============================================================================
 
@@ -101,7 +157,7 @@ jobs:
 
   unit:
     name: "Этап 1/3 — Unit-тесты"
-    needs: build-test
+    needs: [static-analysis, build-test]
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/test:latest
@@ -130,7 +186,7 @@ jobs:
 
   integration:
     name: "Этап 2/3 — Integration-тесты (реальная БД)"
-    needs: [unit, build-postgres]
+    needs: [static-analysis, unit, build-postgres]
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/test:latest
@@ -185,7 +241,7 @@ jobs:
 
   e2e:
     name: "Этап 3/3 — E2E-тест (развёрнутый сервис + БД)"
-    needs: [integration, build-service, build-postgres]
+    needs: [static-analysis, integration, build-service, build-postgres]
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/test:latest
@@ -280,7 +336,7 @@ jobs:
 
   e2e-bdd:
     name: "Этап 4/4 — E2E BDD (godog): 2FA, лимит попыток, восстановление"
-    needs: [integration, build-service, build-postgres]
+    needs: [static-analysis, integration, build-service, build-postgres]
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/test:latest
