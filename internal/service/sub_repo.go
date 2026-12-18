@@ -14,7 +14,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/samantonio28/subscriber-inf/internal/domain"
+	"github.com/samantonio28/subscriber-inf/internal/tracing"
 	"github.com/samantonio28/subscriber-inf/pkg/utils"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type SubRepo struct {
@@ -79,6 +82,11 @@ ORDER BY
 )
 
 func (s *SubRepo) Sub(ctx context.Context, subID domain.SubID) (domain.Subscription, error) {
+	// ЛР №6: спан чтения одной подписки (вложен в UserSubs при переборе)
+	ctx, span := tracing.StartSpan(ctx, "repo.subs.Sub",
+		trace.WithAttributes(attribute.Int("sub_id", int(subID))))
+	defer func() { tracing.EndSpan(span, nil) }()
+
 	tx, err := s.p.Begin(ctx)
 	if err != nil {
 		return domain.Subscription{}, fmt.Errorf("failed to begin transaction: %w", err)
@@ -128,6 +136,11 @@ func (s *SubRepo) Sub(ctx context.Context, subID domain.SubID) (domain.Subscript
 }
 
 func (s *SubRepo) UserSubs(ctx context.Context, userID uuid.UUID) ([]domain.Subscription, error) {
+	// ЛР №6: спан запроса к БД под спаном юзкейса
+	ctx, span := tracing.StartSpan(ctx, "repo.subs.UserSubs",
+		trace.WithAttributes(attribute.String("user_id", userID.String())))
+	defer func() { tracing.EndSpan(span, nil) }()
+
 	res := make([]domain.Subscription, 0, 1)
 	rows, err := s.p.Query(ctx, GetSubByUserID, userID)
 	if err != nil {

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/samantonio28/subscriber-inf/internal/tracing"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"time"
 
 	"github.com/samantonio28/subscriber-inf/internal/domain"
@@ -26,6 +29,11 @@ func NewSubscriptionPlanCache(client *redis.Client) (*SubscriptionPlanCache, err
 }
 
 func (c *SubscriptionPlanCache) GetSubscriptionPlan(ctx context.Context, planID string) (domain.SubscriptionPlan, error) {
+	// ЛР №6: спан обращения к Redis-кэшу
+	ctx, span := tracing.StartSpan(ctx, "cache.plan.Get",
+		trace.WithAttributes(attribute.String("plan_id", planID)))
+	defer func() { tracing.EndSpan(span, nil) }()
+
 	key := subscriptionPlanCacheKey(planID)
 	val, err := c.client.Get(ctx, key)
 	if err != nil {
@@ -39,6 +47,11 @@ func (c *SubscriptionPlanCache) GetSubscriptionPlan(ctx context.Context, planID 
 }
 
 func (c *SubscriptionPlanCache) SetSubscriptionPlan(ctx context.Context, planID string, plan domain.SubscriptionPlan, ttl time.Duration) error {
+	// ЛР №6: спан записи в Redis-кэш
+	ctx, span := tracing.StartSpan(ctx, "cache.plan.Set",
+		trace.WithAttributes(attribute.String("plan_id", planID)))
+	defer func() { tracing.EndSpan(span, nil) }()
+
 	key := subscriptionPlanCacheKey(planID)
 	data, err := json.Marshal(plan)
 	if err != nil {

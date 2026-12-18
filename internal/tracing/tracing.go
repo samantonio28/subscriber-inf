@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -110,4 +111,22 @@ func Setup(ctx context.Context, enabled bool) (func(context.Context) error, erro
 // Tracer — общий трасер сервиса.
 func Tracer() trace.Tracer {
 	return otel.GetTracerProvider().Tracer(TracerName)
+}
+
+// StartSpan начинает дочерний спан в текущем контексте (ЛР №6).
+// Родителем становится спан из ctx (обычно — спан HTTP-запроса из
+// TracingMiddleware), поэтому в Jaeger/Grafana видна вложенность:
+// request → usecase → repository → cache.
+// При выключенной трассировке no-op провайдер делает это бесплатным.
+func StartSpan(ctx context.Context, name string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	return Tracer().Start(ctx, name, opts...)
+}
+
+// EndSpan завершает спан с записью ошибки, если err != nil (ЛР №6).
+func EndSpan(span trace.Span, err error) {
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.End()
 }
