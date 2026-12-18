@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"github.com/samantonio28/subscriber-inf/internal/tracing"
 
 	"github.com/samantonio28/subscriber-inf/internal/domain"
 	"github.com/samantonio28/subscriber-inf/internal/logger"
@@ -23,6 +24,10 @@ func NewTotalCostsUC(subR domain.SubscriptionRepository, logger logger.Logger) (
 }
 
 func (u *TotalCostsUC) TotalCosts(ctx context.Context, input SubsFilterDTO) (int, []domain.Subscription, error) {
+
+	// ЛР №6: спан юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "usecase.total_costs.TotalCosts")
+	defer func() { tracing.EndSpan(span, nil) }()
 	u.logger.Info("TotalCosts", "input", input)
 	f, err := DTOToFilter(input)
 	if err != nil {

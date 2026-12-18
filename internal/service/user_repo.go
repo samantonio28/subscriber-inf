@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/samantonio28/subscriber-inf/internal/tracing"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"log"
 	"time"
 
@@ -83,6 +86,11 @@ func (r *UserRepo) StoreUser(ctx context.Context, user domain.User) error {
 }
 
 func (r *UserRepo) GetUser(ctx context.Context, userID uuid.UUID) (domain.User, error) {
+
+	// ЛР №6: спан уровня репозитория/юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "repo.users.GetUser",
+		trace.WithAttributes(attribute.String("user_id", userID.String())))
+	defer func() { tracing.EndSpan(span, nil) }()
 	var user domain.User
 	var referralCode *string
 	var role string

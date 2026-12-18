@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/samantonio28/subscriber-inf/internal/tracing"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"log"
 	"time"
 
@@ -64,6 +67,11 @@ FROM promocodes;
 )
 
 func (r *PromocodeRepo) GetByID(ctx context.Context, id domain.PromocodeID) (domain.Promocode, error) {
+
+	// ЛР №6: спан уровня репозитория/юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "repo.promocodes.GetByID",
+		trace.WithAttributes(attribute.Int("promo_id", int(id))))
+	defer func() { tracing.EndSpan(span, nil) }()
 	var pc domain.Promocode
 	var planID pgtype.Int4
 	var subID pgtype.Int4
@@ -114,6 +122,11 @@ func (r *PromocodeRepo) GetByID(ctx context.Context, id domain.PromocodeID) (dom
 }
 
 func (r *PromocodeRepo) GetByCode(ctx context.Context, code string) (domain.Promocode, error) {
+
+	// ЛР №6: спан уровня репозитория/юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "repo.promocodes.GetByCode",
+		trace.WithAttributes(attribute.String("code", code)))
+	defer func() { tracing.EndSpan(span, nil) }()
 	var pc domain.Promocode
 	var planID pgtype.Int4
 	var subID pgtype.Int4
@@ -227,6 +240,10 @@ func (r *PromocodeRepo) GetByService(ctx context.Context, serviceID int) ([]doma
 }
 
 func (r *PromocodeRepo) GetAll(ctx context.Context) ([]domain.Promocode, error) {
+
+	// ЛР №6: спан уровня репозитория/юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "repo.promocodes.GetAll")
+	defer func() { tracing.EndSpan(span, nil) }()
 	rows, err := r.p.Query(ctx, getAllPromocodes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query promocodes: %w", err)

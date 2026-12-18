@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"github.com/samantonio28/subscriber-inf/internal/tracing"
 	"time"
 
 	"github.com/samantonio28/subscriber-inf/internal/domain"
@@ -42,6 +43,10 @@ func NewPurchaseSubscriptionUC(
 }
 
 func (u *PurchaseSubscriptionUC) Purchase(ctx context.Context, input PurchaseSubscriptionDTO) (int, error) {
+
+	// ЛР №6: спан юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "usecase.purchase.Purchase")
+	defer func() { tracing.EndSpan(span, nil) }()
 	u.logger.Debug("purchasing subscription", "input", input)
 
 	// 1. Получить пользователя (проверить баланс)

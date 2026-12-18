@@ -74,8 +74,8 @@ func TestPurchaseSubscriptionUC_Purchase(t *testing.T) {
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockPayment := mock.NewMockPaymentRepository(ctrl)
 
-		mockUser.EXPECT().GetUser(ctx, user.UserID).Return(user, nil)
-		mockSub.EXPECT().StoreSub(ctx, gomock.Any()).DoAndReturn(
+		mockUser.EXPECT().GetUser(gomock.Any(), user.UserID).Return(user, nil)
+		mockSub.EXPECT().StoreSub(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, s domain.Subscription) (domain.SubID, error) {
 				if s.Price != 300 || s.ServiceName != "Netflix" {
 					t.Errorf("unexpected stored subscription: %+v", s)
@@ -83,7 +83,7 @@ func TestPurchaseSubscriptionUC_Purchase(t *testing.T) {
 				return domain.SubID(42), nil
 			},
 		)
-		mockPayment.EXPECT().StorePayment(ctx, gomock.Any()).DoAndReturn(
+		mockPayment.EXPECT().StorePayment(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, p domain.Payment) error {
 				if p.Amount != 300 || p.PaymentType != domain.PaymentEXPENCE {
 					t.Errorf("unexpected stored payment: %+v", p)
@@ -91,7 +91,7 @@ func TestPurchaseSubscriptionUC_Purchase(t *testing.T) {
 				return nil
 			},
 		)
-		mockUser.EXPECT().UpdateUser(ctx, gomock.Any()).DoAndReturn(
+		mockUser.EXPECT().UpdateUser(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, u domain.User) error {
 				if u.Balance != 700 {
 					t.Errorf("expected balance 700, got %d", u.Balance)
@@ -125,7 +125,7 @@ func TestPurchaseSubscriptionUC_Purchase(t *testing.T) {
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockPayment := mock.NewMockPaymentRepository(ctrl)
 
-		mockUser.EXPECT().GetUser(ctx, user.UserID).Return(user, nil)
+		mockUser.EXPECT().GetUser(gomock.Any(), user.UserID).Return(user, nil)
 
 		uc, _ := NewPurchaseSubscriptionUC(mockUser, mockSub, mockPayment, &testutil.NopLogger{})
 
@@ -143,9 +143,9 @@ func TestPurchaseSubscriptionUC_Purchase(t *testing.T) {
 		mockSub := mock.NewMockSubscriptionRepository(ctrl)
 		mockPayment := mock.NewMockPaymentRepository(ctrl)
 
-		mockUser.EXPECT().GetUser(ctx, user.UserID).Return(user, nil)
-		mockSub.EXPECT().StoreSub(ctx, gomock.Any()).Return(domain.SubID(1), nil)
-		mockPayment.EXPECT().StorePayment(ctx, gomock.Any()).Return(errors.New("payment failed"))
+		mockUser.EXPECT().GetUser(gomock.Any(), user.UserID).Return(user, nil)
+		mockSub.EXPECT().StoreSub(gomock.Any(), gomock.Any()).Return(domain.SubID(1), nil)
+		mockPayment.EXPECT().StorePayment(gomock.Any(), gomock.Any()).Return(errors.New("payment failed"))
 
 		uc, _ := NewPurchaseSubscriptionUC(mockUser, mockSub, mockPayment, &testutil.NopLogger{})
 

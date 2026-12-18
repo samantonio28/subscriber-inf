@@ -167,6 +167,10 @@ func (s *SubRepo) UserSubs(ctx context.Context, userID uuid.UUID) ([]domain.Subs
 }
 
 func (s *SubRepo) StoreSub(ctx context.Context, sub domain.Subscription) (domain.SubID, error) {
+
+	// ЛР №6: спан уровня репозитория/юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "repo.subs.StoreSub")
+	defer func() { tracing.EndSpan(span, nil) }()
 	tx, err := s.p.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("failed to begin transaction: %w", err)
@@ -197,6 +201,10 @@ func (s *SubRepo) StoreSub(ctx context.Context, sub domain.Subscription) (domain
 }
 
 func (s *SubRepo) UpdateSub(ctx context.Context, sub domain.Subscription) error {
+
+	// ЛР №6: спан уровня репозитория/юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "repo.subs.UpdateSub")
+	defer func() { tracing.EndSpan(span, nil) }()
 	tx, err := s.p.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to start transaction: %w", err)
@@ -313,6 +321,11 @@ func buildUpdateSet(sub, subToCheck domain.Subscription) (string, []any, int, er
 }
 
 func (s *SubRepo) DeleteSub(ctx context.Context, subID domain.SubID) error {
+
+	// ЛР №6: спан уровня репозитория/юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "repo.subs.DeleteSub",
+		trace.WithAttributes(attribute.Int("sub_id", int(subID))))
+	defer func() { tracing.EndSpan(span, nil) }()
 	res, err := s.p.Exec(ctx, DeleteSub, int(subID))
 	if err != nil {
 		return err
@@ -324,6 +337,10 @@ func (s *SubRepo) DeleteSub(ctx context.Context, subID domain.SubID) error {
 }
 
 func (s *SubRepo) SubsTotalCosts(ctx context.Context, filter domain.SubsFilter) (int, []domain.Subscription, error) {
+
+	// ЛР №6: спан уровня репозитория/юзкейса (вложен в спан HTTP-запроса)
+	ctx, span := tracing.StartSpan(ctx, "repo.subs.SubsTotalCosts")
+	defer func() { tracing.EndSpan(span, nil) }()
 	solve := "backend"
 	switch solve {
 	case "db":
