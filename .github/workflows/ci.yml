@@ -65,7 +65,7 @@ jobs:
       - name: "Холстед + CCN (lizard, максимум 10)"
         run: |
           pip install lizard
-          python3 -m lizard -l go -C 10 \
+          python3 -m lizard -l go -C 10 -T token_count=1000 -Ehalstead \
             --exclude '*openapi_api.gen.go' \
             --exclude '*openapi_client_gen.go' \
             --exclude '*_test.go' \

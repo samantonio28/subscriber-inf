@@ -3,7 +3,8 @@
 #
 # lizard (анализатор для Go) считает ОБА требуемых набора метрик:
 #   - цикломатическая сложность (CCN): гейт — максимум 10, нарушение = ошибка;
-#   - сложность по Холстеду (объём, трудность, усилие): печатается сводка.
+#   - сложность по Холстеду (-Ehalstead: Volume, Difficulty, Effort — сводка
+#     и по-функционально); гейт по длине Холстеда: N (токенов) > 1000 = ошибка.
 #
 # Исключения (стандартная практика — сгенерированный код не анализируют):
 #   - *.gen.go, generated/ — кодогенерация из OpenAPI (oapi-codegen);
@@ -12,7 +13,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-exec python3 -m lizard -l go -C 10 \
+exec python3 -m lizard -l go -C 10 -T token_count=1000 -Ehalstead \
   --exclude '*openapi_api.gen.go' \
   --exclude '*openapi_client_gen.go' \
   --exclude '*_test.go' \
